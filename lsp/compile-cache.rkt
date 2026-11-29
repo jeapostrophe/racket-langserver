@@ -17,8 +17,7 @@
 
 (define compile-cache-lock/c (-> (or/c 'lock 'unlock) path? any))
 
-(provide compile-cache-subpath
-         compile-cache-lock/c
+(provide compile-cache-lock/c
          (contract-out
            [make-compile-cache-lock (-> compile-cache-lock/c)]
            [call-with-compile-cache

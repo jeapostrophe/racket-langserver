@@ -76,13 +76,12 @@
 ;;   read or `#f`. This attempt's worker replaces the table with `box-cas!`
 ;;   while it expands. One box per attempt. The controller reads it while the
 ;;   worker may be killed; a mutable table could be left locked by the kill.
-;; compile-lock: Shared kill-safe compile lock from the controller, or `#f`
-;;   for single-worker callers.
+;; compile-lock: Shared kill-safe compile lock from the controller.
 (struct/contract Analysis-Context
   ([buffers (hash/c path? (or/c #f string?) #:immutable #t)]
    [roots (listof path?)]
    [loaded load-record?]
-   [compile-lock (or/c #f compile-cache-lock/c)])
+   [compile-lock compile-cache-lock/c])
   #:transparent)
 
 ;; Set by the scheduler for each attempt. `#f` analyses with ordinary loading.
