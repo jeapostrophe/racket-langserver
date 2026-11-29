@@ -4,12 +4,15 @@
 ;; disk files. Project dependencies are read from source so compiled
 ;; intermediates cannot retain an older macro expansion. Libraries outside the
 ;; project keep their ordinary compiled loading policy.
-(require racket/path
+(require racket/contract
+         racket/path
          setup/dirs
          syntax/modcode
          "../common/path-util.rkt")
 
-(provide call-with-source-snapshot)
+(provide call-with-source-snapshot
+         (contract-out
+           [installed-library? (-> path? boolean?)]))
 
 ;; sources: complete normalized path -> buffer text, or #f when two buffers
 ;;   claim the same path.
