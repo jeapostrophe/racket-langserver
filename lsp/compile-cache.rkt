@@ -107,21 +107,36 @@
   (lambda (file expected-module)
     (define requested (normalize-source-path (if (path? file) file (string->path file))))
     (define source-path (if expected-module (resolve-legacy-ss requested) requested))
-    (when expected-module
-      (on-load source-path))
-    (when (and (load-module-source? expected-module)
-               (file-exists? source-path)
-               (cacheable-module? source-path)
-               (not (set-member? checked source-path)))
-      ;; Run `managed-compile-zo` directly rather than wrapping CM's load
-      ;; handler, which skips compilation when the namespace registry or
-      ;; `current-load/use-compiled` identity changes.
-      (managed-compile-zo source-path)
-      (set-add! checked source-path))
-    (when (and expected-module
-               (cacheable-module? source-path))
-      (report-transitive-deps! source-path))
-    (ordinary-load file expected-module)))
+    (cond
+      [(not (cacheable-module? source-path))
+       (when expected-module
+         (on-load source-path))
+       (ordinary-load file expected-module)]
+      [(not expected-module)
+       (ordinary-load file expected-module)]
+      [(not (file-exists? source-path))
+       (on-load source-path)
+       ;; Never fall back to orphaned `.zo` files when the source is gone.
+       (parameterize ([use-compiled-file-paths '()])
+         (ordinary-load file expected-module))]
+      [(not (load-module-source? expected-module))
+       ;; Only satisfy `(#f submod)` probes from cache after `source-path` has
+       ;; been checked; otherwise return without declaring so Racket requests
+       ;; the enclosing module instead of reading stale `compiled/` bytecode.
+       (when (set-member? checked source-path)
+         (parameterize ([use-compiled-file-paths (list compile-cache-subpath)])
+           (ordinary-load file expected-module)))]
+      [else
+       (on-load source-path)
+       (unless (set-member? checked source-path)
+         ;; Run `managed-compile-zo` directly rather than wrapping CM's load
+         ;; handler, which skips compilation when the namespace registry or
+         ;; `current-load/use-compiled` identity changes.
+         (managed-compile-zo source-path)
+         (set-add! checked source-path))
+       (report-transitive-deps! source-path)
+       (parameterize ([use-compiled-file-paths (list compile-cache-subpath)])
+         (ordinary-load file expected-module))])))
 
 ;; `expected-module` has one of three forms:
 ;; - `#f`: non-module `load` (skip)

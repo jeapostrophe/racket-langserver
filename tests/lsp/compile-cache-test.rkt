@@ -314,4 +314,59 @@
             (lambda () (require-in-fresh-namespace consumer)))
           'symlink-ok)
         (check-true (file-exists? (build-path link-proj "compiled" "racket-langserver" "dep_rkt.zo")))
-        (check-true (hash-has-key? loaded (normalize-source-path dep)))))))
+        (check-true (hash-has-key? loaded (normalize-source-path dep))))))
+
+  (test-case "compiled-only submodule probe does not load stale compiled/ or poison .dep tracking"
+    (with-temp-dir
+      "compile-cache-submod-probe"
+      (lambda (root)
+        (define leaf (build-path root "leaf.rkt"))
+        (define mod (build-path root "mod.rkt"))
+        (write-text leaf "#lang racket/base\n(provide val)\n(define val 'new)\n")
+        (write-text mod
+                    (string-append
+                      "#lang racket/base\n"
+                      "(module sub racket/base\n"
+                      "  (provide stamp)\n"
+                      "  (define stamp 'old))\n"))
+        (parameterize ([current-namespace (make-base-namespace)])
+          (managed-compile-zo mod))
+        (write-text mod
+                    (string-append
+                      "#lang racket/base\n"
+                      "(require (for-syntax racket/base \"leaf.rkt\"))\n"
+                      "(define-syntax (bake stx) (datum->syntax stx (list 'quote val)))\n"
+                      "(module sub racket/base\n"
+                      "  (require (for-syntax racket/base \"leaf.rkt\"))\n"
+                      "  (provide stamp)\n"
+                      "  (define-syntax (bake-sub stx) (datum->syntax stx (list 'quote val)))\n"
+                      "  (define stamp (bake-sub)))\n"
+                      "(define unused (bake))\n"))
+        (define loaded (make-hash))
+        (define result
+          (call-with-compile-cache
+            #:cache? (lambda (p) (directory-contains? root p))
+            #:on-load (lambda (p) (hash-set! loaded p #t))
+            (lambda ()
+              (parameterize ([current-namespace (make-base-namespace)])
+                (dynamic-require `(submod ,mod sub) 'stamp)))))
+        (check-equal? result 'new)
+        (check-true (hash-has-key? loaded (normalize-source-path leaf))))))
+
+  (test-case "deleted source file does not load orphaned compiled .zo"
+    (with-temp-dir
+      "compile-cache-deleted-source"
+      (lambda (root)
+        (define dep (build-path root "dep.rkt"))
+        (write-text dep "#lang racket/base\n(provide stamp)\n(define stamp 'orphan)\n")
+        (check-equal?
+          (call-with-compile-cache
+            #:cache? (lambda (p) (directory-contains? root p))
+            (lambda () (require-in-fresh-namespace dep)))
+          'orphan)
+        (delete-file dep)
+        (check-exn exn:fail:filesystem?
+                   (lambda ()
+                     (call-with-compile-cache
+                       #:cache? (lambda (p) (directory-contains? root p))
+                       (lambda () (require-in-fresh-namespace dep)))))))))
