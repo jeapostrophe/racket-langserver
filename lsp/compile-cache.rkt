@@ -6,10 +6,12 @@
 ;; leaving ordinary `compiled/` directories untouched and keeping installed
 ;; libraries on ordinary compiled loading.
 (require compiler/cm
+         compiler/depend
          racket/contract
          racket/match
          racket/path
          racket/set
+         syntax/modread
          "../common/path-util.rkt"
          "source-snapshot.rkt")
 
@@ -37,7 +39,8 @@
 ;; proc: thunk executed under the configured compilation/loading parameters.
 ;; cache?: predicate receiving a normalized path; returns #t for project files
 ;;   eligible for compiled caching (installed libraries are always skipped).
-;; on-load: observer called with the resolved path of each loaded module file.
+;; on-load: observer called with the resolved path of each loaded module file
+;;   and each cacheable transitive dependency recorded in its `.dep` file.
 ;; compile-lock: shared lock client from `make-compile-cache-lock` to serialize
 ;;   concurrent worker writes per `.zo`, or `#f` for single-worker callers.
 (define (call-with-compile-cache proc
@@ -46,6 +49,7 @@
                                  #:compile-lock [compile-lock #f])
   (define (cacheable-module? source-path)
     (and (cache? source-path) (not (installed-library? source-path))))
+
   (define load-cached
     (make-cached-loader (current-load/use-compiled) cacheable-module? on-load))
   (parameterize ([use-compiled-file-paths (prepend-cache-path (use-compiled-file-paths))]
@@ -73,13 +77,31 @@
            (and parent-dir (file-stamp-in-paths source-path (list parent-dir)))))))
 
 ;; Build a `current-load/use-compiled` handler that refreshes cacheable project
-;; bytecode before delegating to the underlying loader.
+;; bytecode before delegating to the underlying loader, and reports transitive
+;; cacheable `.dep` dependencies to `on-load` so warm `.zo` hits still expose
+;; indirect project modules (such as `for-syntax` and `include` dependencies).
 ;;
 ;; ordinary-load: underlying `current-load/use-compiled` handler to invoke.
 ;; cacheable-module?: predicate selecting project modules compiled via `managed-compile-zo`.
-;; on-load: observer called with the resolved path of each loaded module file.
+;; on-load: observer called with each loaded module and cacheable `.dep` path.
 (define (make-cached-loader ordinary-load cacheable-module? on-load)
   (define checked (mutable-set))
+  (define walked-deps (mutable-set))
+
+  (define (report-transitive-deps! source-path)
+    (unless (set-member? walked-deps source-path)
+      (define deps (recorded-cache-deps source-path))
+      ;; Only mark walked when `.dep` entries were found so a compiled-only
+      ;; probe before compilation does not suppress walking after compile.
+      (unless (null? deps)
+        (set-add! walked-deps source-path)
+        (for ([raw-path (in-list deps)])
+          (define dep-path (resolve-legacy-ss (normalize-source-path raw-path)))
+          (when (and (cacheable-module? dep-path)
+                     (not (set-member? walked-deps dep-path)))
+            (set-add! walked-deps dep-path)
+            (on-load dep-path))))))
+
   ;; `expected-module` is the module name Racket expects `file` to declare, or
   ;; `#f` for non-module loads (see `load-module-source?`).
   (lambda (file expected-module)
@@ -95,6 +117,9 @@
       ;; `current-load/use-compiled` identity changes.
       (managed-compile-zo source-path)
       (set-add! checked source-path))
+    (when (and expected-module
+               (cacheable-module? source-path))
+      (report-transitive-deps! source-path))
     (ordinary-load file expected-module)))
 
 ;; `expected-module` has one of three forms:
@@ -107,14 +132,27 @@
     [(cons #f _) #f]
     [_ #t]))
 
+;; Query transitive `.dep` entries strictly under `compile-cache-subpath` so
+;; traversal stops at installed libraries (which have no `.dep` files there)
+;; and never reads stale ordinary `compiled/` `.dep` files.
+(define (recorded-cache-deps source-path)
+  (parameterize ([use-compiled-file-paths (list compile-cache-subpath)])
+    (with-module-reading-parameterization
+      (lambda ()
+        (module-recorded-dependencies source-path)))))
+
 ;; Normalize `file` and apply Racket's `.rkt` -> `.ss` fallback when the
 ;; requested `.rkt` file does not exist on disk.
 (define (resolve-module-path file expected-module)
   (define requested (simple-form-path file))
-  (define legacy (path-replace-extension requested #".ss"))
-  (if (and expected-module
-           (equal? (path-get-extension requested) #".rkt")
-           (not (file-exists? requested))
+  (if expected-module
+      (resolve-legacy-ss requested)
+      requested))
+
+(define (resolve-legacy-ss path)
+  (define legacy (path-replace-extension path #".ss"))
+  (if (and (equal? (path-get-extension path) #".rkt")
+           (not (file-exists? path))
            (file-exists? legacy))
       legacy
-      requested))
+      path))

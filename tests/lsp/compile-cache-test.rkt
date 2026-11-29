@@ -52,6 +52,7 @@
       (lambda (root)
         (define (leaf-text sym)
           (format "#lang racket/base\n(provide stamp)\n(define stamp '~a)\n" sym))
+
         (define leaf (build-path root "leaf.rkt"))
         (define bridge (build-path root "bridge.rkt"))
         (define consumer (build-path root "consumer.rkt"))
@@ -160,4 +161,134 @@
                       #:compile-lock compile-lock
                       (lambda () (require-in-fresh-namespace target)))))))
             (check-equal? (sync/timeout 10 done) 'recovered))
-          (lambda () (custodian-shutdown-all lock-custodian)))))))
+          (lambda () (custodian-shutdown-all lock-custodian))))))
+
+  (test-case "reports transitive for-syntax and include dependencies on cold and warm loads"
+    (with-temp-dir
+      "compile-cache-deps"
+      (lambda (root)
+        (define deep (build-path root "deep.rkt"))
+        (define leaf (build-path root "leaf.rkt"))
+        (define inc (build-path root "inc.rkt"))
+        (define bridge (build-path root "bridge.rkt"))
+        (define consumer (build-path root "consumer.rkt"))
+        (write-text deep "#lang racket/base\n(provide deep-val)\n(define deep-val 'deep)\n")
+        (write-text leaf
+                    (string-append
+                      "#lang racket/base\n"
+                      "(require (for-syntax racket/base \"deep.rkt\"))\n"
+                      "(provide leaf-val)\n"
+                      "(define-syntax (bake-deep stx) (datum->syntax stx (list 'quote deep-val)))\n"
+                      "(define leaf-val (bake-deep))\n"))
+        (write-text inc "(define inc-val 'inc)\n")
+        (write-text bridge
+                    (string-append
+                      "#lang racket/base\n"
+                      "(require racket/include (for-syntax racket/base \"leaf.rkt\"))\n"
+                      "(include \"inc.rkt\")\n"
+                      "(provide stamp)\n"
+                      "(define-syntax (bake-leaf stx) (datum->syntax stx (list 'quote leaf-val)))\n"
+                      "(define stamp (list (bake-leaf) inc-val))\n"))
+        (write-text consumer
+                    "#lang racket/base\n(require \"bridge.rkt\")\n(provide stamp)\n")
+
+        (define (load-and-collect)
+          (define loaded (make-hash))
+          (define val
+            (call-with-compile-cache
+              #:cache? (lambda (p) (directory-contains? root p))
+              #:on-load (lambda (p) (hash-set! loaded (normalize-source-path p) #t))
+              (lambda () (require-in-fresh-namespace consumer))))
+          (values val loaded))
+
+        (for ([pass (in-list '(cold warm))])
+          (define-values (val loaded) (load-and-collect))
+          (check-equal? val '(deep inc) (format "~a pass value" pass))
+          (for ([expected (in-list (list consumer bridge leaf deep inc))])
+            (check-true (hash-has-key? loaded (normalize-source-path expected))
+                        (format "~a pass should report ~a" pass expected)))))))
+
+  (test-case "resolves linked-package (collects ...) dependencies from cached .dep files"
+    (with-temp-dir
+      "compile-cache-linked-pkg"
+      (lambda (root)
+        (define pkg-dir (build-path root "my-linked-pkg"))
+        (define links-file (build-path root "links.rktd"))
+        (define leaf (build-path pkg-dir "leaf.rkt"))
+        (define bridge (build-path pkg-dir "bridge.rkt"))
+        (define consumer (build-path root "consumer.rkt"))
+        (write-text links-file (format "~s\n" (list (list "my-linked-pkg" (path->string pkg-dir)))))
+        (write-text leaf "#lang racket/base\n(provide val)\n(define val 'linked)\n")
+        (write-text bridge
+                    (string-append
+                      "#lang racket/base\n"
+                      "(require (for-syntax racket/base my-linked-pkg/leaf))\n"
+                      "(provide stamp)\n"
+                      "(define-syntax (bake stx) (datum->syntax stx (list 'quote val)))\n"
+                      "(define stamp (bake))\n"))
+        (write-text consumer
+                    "#lang racket/base\n(require my-linked-pkg/bridge)\n(provide stamp)\n")
+
+        (parameterize ([current-library-collection-links
+                        (cons links-file (current-library-collection-links))])
+          ;; Cold pass compiles into compiled/racket-langserver.
+          (check-equal?
+            (call-with-compile-cache
+              #:cache? (lambda (p) (directory-contains? root p))
+              (lambda () (require-in-fresh-namespace consumer)))
+            'linked)
+          ;; Verify the `.dep` file recorded a `(collects ...)` entry for `leaf.rkt`.
+          (define bridge-dep
+            (call-with-input-file
+              (build-path pkg-dir "compiled" "racket-langserver" "bridge_rkt.dep")
+              read))
+          (check-not-false (member '(collects #"my-linked-pkg" #"leaf.rkt") (cdddr bridge-dep)))
+          ;; Warm pass must resolve `(collects ...)` and report `leaf.rkt`.
+          (define loaded (make-hash))
+          (check-equal?
+            (call-with-compile-cache
+              #:cache? (lambda (p) (directory-contains? root p))
+              #:on-load (lambda (p) (hash-set! loaded (normalize-source-path p) #t))
+              (lambda () (require-in-fresh-namespace consumer)))
+            'linked)
+          (check-true (hash-has-key? loaded (normalize-source-path leaf)))))))
+
+  (test-case "reports indirect module dependencies from cached .dep files"
+    (with-temp-dir
+      "compile-cache-indirect"
+      (lambda (root)
+        (define extra (build-path root "extra.rkt"))
+        (define target (build-path root "target.rkt"))
+        (write-text extra "#lang racket/base\n")
+        (write-text target
+                    (string-append
+                      "#lang racket/base\n"
+                      "(require (for-syntax racket/base compiler/cm-accomplice))\n"
+                      "(provide stamp)\n"
+                      "(begin-for-syntax\n"
+                      "  (register-external-module\n"
+                      "    (build-path (current-load-relative-directory) \"extra.rkt\")\n"
+                      "    #:indirect? #t))\n"
+                      "(define stamp 'ok)\n"))
+        ;; Cold pass builds target_rkt.dep with an `(indirect . ...)` entry.
+        (check-equal?
+          (call-with-compile-cache
+            #:cache? (lambda (p) (directory-contains? root p))
+            (lambda () (require-in-fresh-namespace target)))
+          'ok)
+        (define target-dep
+          (call-with-input-file
+            (build-path root "compiled" "racket-langserver" "target_rkt.dep")
+            read))
+        (check-true
+          (for/or ([entry (in-list (cdddr target-dep))])
+            (and (pair? entry) (eq? 'indirect (car entry)))))
+        ;; Warm pass must unwrap `(indirect . ...)` and report `extra.rkt`.
+        (define loaded (make-hash))
+        (check-equal?
+          (call-with-compile-cache
+            #:cache? (lambda (p) (directory-contains? root p))
+            #:on-load (lambda (p) (hash-set! loaded (normalize-source-path p) #t))
+            (lambda () (require-in-fresh-namespace target)))
+          'ok)
+        (check-true (hash-has-key? loaded (normalize-source-path extra)))))))
