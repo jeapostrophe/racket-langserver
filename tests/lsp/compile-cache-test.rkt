@@ -441,4 +441,41 @@
               (check-pred exn:fail:syntax? (sync/timeout 10 w1-done))
               (check-pred exn:fail:syntax? (sync/timeout 10 w2-done))
               (check-true w2-waited?))
-            (lambda () (custodian-shutdown-all lock-custodian))))))))
+            (lambda () (custodian-shutdown-all lock-custodian)))))
+
+      (test-case "reports transitive dependencies across .rkt -> .ss fallback on warm loads"
+        (with-temp-dir
+          "compile-cache-legacy-ss-chain"
+          (lambda (root)
+            (define leaf (build-path root "leaf.rkt"))
+            (define mid (build-path root "mid.ss"))
+            (define bridge (build-path root "bridge.rkt"))
+            (define consumer (build-path root "consumer.rkt"))
+            (write-text leaf "#lang racket/base\n(provide leaf-val)\n(define leaf-val 'legacy-chain)\n")
+            (write-text mid
+                        (string-append
+                          "#lang racket/base\n"
+                          "(require (for-syntax racket/base \"leaf.rkt\"))\n"
+                          "(provide mid-val)\n"
+                          "(define-syntax (bake-leaf stx) (datum->syntax stx (list 'quote leaf-val)))\n"
+                          "(define mid-val (bake-leaf))\n"))
+            (write-text bridge
+                        (string-append
+                          "#lang racket/base\n"
+                          "(require (for-syntax racket/base \"mid.rkt\"))\n"
+                          "(provide stamp)\n"
+                          "(define-syntax (bake-mid stx) (datum->syntax stx (list 'quote mid-val)))\n"
+                          "(define stamp (bake-mid))\n"))
+            (write-text consumer
+                        "#lang racket/base\n(require \"bridge.rkt\")\n(provide stamp)\n")
+            (for ([pass (in-list '(cold warm))])
+              (define loaded (make-hash))
+              (define val
+                (call-with-compile-cache
+                  #:cache? (lambda (p) (directory-contains? root p))
+                  #:on-load (lambda (p) (hash-set! loaded p #t))
+                  (lambda () (require-in-fresh-namespace consumer))))
+              (check-equal? val 'legacy-chain (format "~a pass value" pass))
+              (for ([expected (in-list (list consumer bridge mid leaf))])
+                (check-true (hash-has-key? loaded (normalize-source-path expected))
+                            (format "~a pass should report ~a" pass expected))))))))))

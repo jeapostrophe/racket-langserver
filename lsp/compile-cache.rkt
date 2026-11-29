@@ -109,20 +109,21 @@
 (define (make-cached-loader ordinary-load cacheable-module? compile-cached! on-load)
   (define checked (mutable-set))
   (define walked-deps (mutable-set))
+  (define reported-deps (mutable-set))
+
+  (define (report-dep! path)
+    (unless (set-member? reported-deps path)
+      (set-add! reported-deps path)
+      (on-load path)))
 
   (define (report-transitive-deps! source-path)
     (unless (set-member? walked-deps source-path)
-      (define deps (recorded-cache-deps source-path))
-      ;; Only mark walked when `.dep` entries were found so a compiled-only
-      ;; probe before compilation does not suppress walking after compile.
-      (unless (null? deps)
-        (set-add! walked-deps source-path)
-        (for ([raw-path (in-list deps)])
-          (define dep-path (resolve-legacy-ss (normalize-source-path raw-path)))
-          (when (and (cacheable-module? dep-path)
-                     (not (set-member? walked-deps dep-path)))
-            (set-add! walked-deps dep-path)
-            (on-load dep-path))))))
+      (set-add! walked-deps source-path)
+      (for ([raw-path (in-list (recorded-cache-deps source-path))])
+        (define dep-path (resolve-legacy-ss (normalize-source-path raw-path)))
+        (when (cacheable-module? dep-path)
+          (report-dep! dep-path)
+          (report-transitive-deps! dep-path)))))
 
   ;; `expected-module` is the module name Racket expects `file` to declare, or
   ;; `#f` for non-module loads (see `load-module-source?`).
@@ -132,12 +133,12 @@
     (cond
       [(not (cacheable-module? source-path))
        (when expected-module
-         (on-load source-path))
+         (report-dep! source-path))
        (ordinary-load file expected-module)]
       [(not expected-module)
        (ordinary-load file expected-module)]
       [(not (file-exists? source-path))
-       (on-load source-path)
+       (report-dep! source-path)
        ;; Never fall back to orphaned `.zo` files when the source is gone.
        (parameterize ([use-compiled-file-paths '()])
          (ordinary-load file expected-module))]
@@ -149,7 +150,7 @@
          (parameterize ([use-compiled-file-paths (list compile-cache-subpath)])
            (ordinary-load file expected-module)))]
       [else
-       (on-load source-path)
+       (report-dep! source-path)
        (unless (set-member? checked source-path)
          ;; Run `managed-compile-zo` directly rather than wrapping CM's load
          ;; handler, which skips compilation when the namespace registry or
