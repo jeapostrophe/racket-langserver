@@ -369,4 +369,76 @@
                    (lambda ()
                      (call-with-compile-cache
                        #:cache? (lambda (p) (directory-contains? root p))
-                       (lambda () (require-in-fresh-namespace dep)))))))))
+                       (lambda () (require-in-fresh-namespace dep)))))))
+
+    (test-case "concurrent syntax error does not let waiting worker load stale .zo"
+      (with-temp-dir
+        "compile-cache-concurrent-syntax-error"
+        (lambda (root)
+          (define leaf (build-path root "leaf.rkt"))
+          (define dep (build-path root "dep.rkt"))
+          (write-text leaf "#lang racket/base\n(provide val)\n(define val 'old)\n")
+          (write-text dep "#lang racket/base\n(require \"leaf.rkt\")\n(provide stamp)\n(define stamp val)\n")
+          (check-equal?
+            (call-with-compile-cache
+              #:cache? (lambda (p) (directory-contains? root p))
+              (lambda () (require-in-fresh-namespace dep)))
+            'old)
+          (for ([f (in-list (directory-list (build-path root "compiled" "racket-langserver") #:build? #t))]
+                #:when (file-exists? f))
+            (file-or-directory-modify-seconds f (- (current-seconds) 10)))
+
+          (write-text leaf
+                      (string-append
+                        "#lang racket/base\n"
+                        "(require (for-syntax racket/base))\n"
+                        "(begin-for-syntax\n"
+                        "  (displayln \"ready\")\n"
+                        "  (flush-output)\n"
+                        "  (read-line)\n"
+                        "  (raise-syntax-error 'leaf \"boom\"))\n"))
+          (define-values (ready-in ready-out) (make-pipe))
+          (define-values (gate-in gate-out) (make-pipe))
+          (define lock-custodian (make-custodian))
+          (dynamic-wind
+            void
+            (lambda ()
+              (define compile-lock
+                (parameterize ([current-custodian lock-custodian])
+                  (make-compile-cache-lock)))
+              (define w2-locking (make-semaphore 0))
+              (define w2-waited? #f)
+              (define (w2-lock cmd zo-path)
+                (when (eq? cmd 'lock)
+                  (semaphore-post w2-locking))
+                (define res (compile-lock cmd zo-path))
+                (when (and (eq? cmd 'lock) (not res))
+                  (set! w2-waited? #t))
+                res)
+              (define w1-done (make-async-channel))
+              (define w2-done (make-async-channel))
+              (define (run-worker ch lock pipe-out pipe-in)
+                (parameterize ([current-custodian (make-custodian lock-custodian)])
+                  (thread
+                    (lambda ()
+                      (async-channel-put
+                        ch
+                        (with-handlers ([exn:fail? values])
+                          (parameterize ([current-output-port (or pipe-out (current-output-port))]
+                                         [current-input-port (or pipe-in (current-input-port))])
+                            (call-with-compile-cache
+                              #:cache? (lambda (p) (directory-contains? root p))
+                              #:compile-lock lock
+                              (lambda () (require-in-fresh-namespace dep))))))))))
+
+              (run-worker w1-done compile-lock ready-out gate-in)
+              (check-equal? (read-line ready-in) "ready")
+              (run-worker w2-done w2-lock (open-output-string) (open-input-string "go\n"))
+              (check-not-false (sync/timeout 10 w2-locking))
+              (sync (system-idle-evt))
+              (displayln "go" gate-out)
+              (flush-output gate-out)
+              (check-pred exn:fail:syntax? (sync/timeout 10 w1-done))
+              (check-pred exn:fail:syntax? (sync/timeout 10 w2-done))
+              (check-true w2-waited?))
+            (lambda () (custodian-shutdown-all lock-custodian))))))))

@@ -50,11 +50,32 @@
   (define (cacheable-module? source-path)
     (and (cache? source-path) (not (installed-library? source-path))))
 
+  ;; `compiler/cm` only deletes stale `.zo` files on `exn:get-module-code?`, not
+  ;; on syntax/read errors, yet still unlocks and returns `#f` to waiters.
+  ;; Re-run `managed-compile-zo` whenever `'lock` waited (`#f`) so a waiter
+  ;; re-checks/re-compiles instead of loading a stale `.zo` left by a failure.
+  (define waited-on-lock? #f)
+  (define effective-lock (or compile-lock (parallel-lock-client)))
+  (define lock-client
+    (and effective-lock
+         (lambda (cmd zo-path)
+           (define result (effective-lock cmd zo-path))
+           (when (and (eq? cmd 'lock) (not result))
+             (set! waited-on-lock? #t))
+           result)))
+
+  (define (compile-cached! source-path)
+    (let loop ()
+      (set! waited-on-lock? #f)
+      (managed-compile-zo source-path)
+      (when waited-on-lock?
+        (loop))))
+
   (define load-cached
-    (make-cached-loader (current-load/use-compiled) cacheable-module? on-load))
+    (make-cached-loader (current-load/use-compiled) cacheable-module? compile-cached! on-load))
   (parameterize ([use-compiled-file-paths (prepend-cache-path (use-compiled-file-paths))]
                  [manager-skip-file-handler (make-skip-file-handler cacheable-module?)]
-                 [parallel-lock-client (or compile-lock (parallel-lock-client))]
+                 [parallel-lock-client lock-client]
                  [current-load/use-compiled load-cached])
     (proc)))
 
@@ -82,9 +103,10 @@
 ;; indirect project modules (such as `for-syntax` and `include` dependencies).
 ;;
 ;; ordinary-load: underlying `current-load/use-compiled` handler to invoke.
-;; cacheable-module?: predicate selecting project modules compiled via `managed-compile-zo`.
+;; cacheable-module?: predicate selecting project modules compiled via `compile-cached!`.
+;; compile-cached!: compiles `source-path` and re-verifies if another worker held the lock.
 ;; on-load: observer called with each loaded module and cacheable `.dep` path.
-(define (make-cached-loader ordinary-load cacheable-module? on-load)
+(define (make-cached-loader ordinary-load cacheable-module? compile-cached! on-load)
   (define checked (mutable-set))
   (define walked-deps (mutable-set))
 
@@ -132,7 +154,7 @@
          ;; Run `managed-compile-zo` directly rather than wrapping CM's load
          ;; handler, which skips compilation when the namespace registry or
          ;; `current-load/use-compiled` identity changes.
-         (managed-compile-zo source-path)
+         (compile-cached! source-path)
          (set-add! checked source-path))
        (report-transitive-deps! source-path)
        (parameterize ([use-compiled-file-paths (list compile-cache-subpath)])
