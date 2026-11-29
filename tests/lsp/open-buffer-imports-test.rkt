@@ -157,8 +157,10 @@
       (lambda (session root)
         (define dep (build-path root "dep.rkt"))
         (define consumer (build-path root "consumer.rkt"))
-        (write-text dep (provider "helper"))
+        (define dep-text (provider "helper"))
+        (write-text dep dep-text)
         (write-text consumer "#lang racket/base\n")
+        (open! session dep dep-text)
         (open! session consumer
                "#lang racket/base\n(require \"dep.rkt\")\n(helper 1)\n")
         (await-errors session consumer #f)
@@ -173,6 +175,7 @@
         (define leaf-path (build-path root "leaf.rkt"))
         (define bridge (build-path root "bridge.rkt"))
         (define consumer (build-path root "consumer.rkt"))
+        (define cached-bridge (build-path root "compiled" "racket-langserver" "bridge_rkt.zo"))
         (write-text leaf-path (leaf "old"))
         (write-text bridge
                     (string-append
@@ -190,10 +193,13 @@
         (write-text consumer consumer-expecting-old)
         (open! session consumer consumer-expecting-old)
         (await-errors session consumer #f)
-        (check-true (file-exists? (build-path root "compiled" "racket-langserver" "bridge_rkt.zo")))
+        (check-true (file-exists? cached-bridge))
         ;; Opening leaf.rkt with an unsaved edit switches consumer to source-snapshot fallback.
         (open! session leaf-path (leaf "new"))
         (await-errors session consumer #t)
+        ;; Delete cached bridge .zo so returning to compile-cache mode proves recompilation.
+        (delete-file cached-bridge)
         ;; Reverting leaf.rkt to match disk returns consumer to cached compilation.
         (change! session leaf-path (leaf "old") 1)
-        (await-errors session consumer #f)))))
+        (await-errors session consumer #f)
+        (check-true (file-exists? cached-bridge))))))
