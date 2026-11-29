@@ -71,7 +71,7 @@
 ;; guarantees the prefix check matches for any non-cacheable file.
 (define (make-skip-file-handler cacheable-module?)
   (lambda (path)
-    (define source-path (normalize-source-path path))
+    (define source-path (normalize-source-path (if (path? path) path (string->path path))))
     (and (not (cacheable-module? source-path))
          (let ([parent-dir (path-only source-path)])
            (and parent-dir (file-stamp-in-paths source-path (list parent-dir)))))))
@@ -105,7 +105,8 @@
   ;; `expected-module` is the module name Racket expects `file` to declare, or
   ;; `#f` for non-module loads (see `load-module-source?`).
   (lambda (file expected-module)
-    (define source-path (resolve-module-path file expected-module))
+    (define requested (normalize-source-path (if (path? file) file (string->path file))))
+    (define source-path (if expected-module (resolve-legacy-ss requested) requested))
     (when expected-module
       (on-load source-path))
     (when (and (load-module-source? expected-module)
@@ -140,19 +141,3 @@
     (with-module-reading-parameterization
       (lambda ()
         (module-recorded-dependencies source-path)))))
-
-;; Normalize `file` and apply Racket's `.rkt` -> `.ss` fallback when the
-;; requested `.rkt` file does not exist on disk.
-(define (resolve-module-path file expected-module)
-  (define requested (simple-form-path file))
-  (if expected-module
-      (resolve-legacy-ss requested)
-      requested))
-
-(define (resolve-legacy-ss path)
-  (define legacy (path-replace-extension path #".ss"))
-  (if (and (equal? (path-get-extension path) #".rkt")
-           (not (file-exists? path))
-           (file-exists? legacy))
-      legacy
-      path))

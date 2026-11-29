@@ -12,7 +12,8 @@
 
 (provide call-with-source-snapshot
          (contract-out
-           [installed-library? (-> path? boolean?)]))
+           [installed-library? (-> path? boolean?)]
+           [resolve-legacy-ss (->* (path?) ((-> path? boolean?)) path?)]))
 
 ;; sources: complete normalized path -> buffer text, or #f when two buffers
 ;;   claim the same path.
@@ -35,19 +36,31 @@
                                        (current-library-collection-paths))))])
     (directory-contains? root file)))
 
+(define (path-string->path file)
+  (if (path? file) file (string->path file)))
+
+;; Apply Racket's `.rkt` -> `.ss` fallback when the requested `.rkt` file is
+;; absent and a `.ss` file exists.
+(define (resolve-legacy-ss path [exists? file-exists?])
+  (define legacy (path-replace-extension path #".ss"))
+  (if (and (equal? (path-get-extension path) #".rkt")
+           (not (exists? path))
+           (exists? legacy))
+      legacy
+      path))
+
 (define (call-with-source-snapshot sources proc
                                    #:source? [source? (lambda (_) #f)]
                                    #:on-load [on-load void])
   (define ordinary-load (current-load/use-compiled))
   (define ordinary-open (moddep-current-open-input-file))
   (define (load-snapshot file expected)
-    (define requested (simple-form-path file))
-    (define legacy (path-replace-extension requested #".ss"))
+    (define requested (normalize-source-path (path-string->path file)))
     (define full
-      (if (and expected (equal? (path-get-extension requested) #".rkt")
-               (not (hash-has-key? sources requested)) (not (file-exists? requested))
-               (or (hash-has-key? sources legacy) (file-exists? legacy)))
-          legacy requested))
+      (if expected
+          (resolve-legacy-ss requested
+                             (lambda (p) (or (hash-has-key? sources p) (file-exists? p))))
+          requested))
     (when expected (on-load full))
     (cond
       [(and expected (or (hash-has-key? sources full)
@@ -63,7 +76,7 @@
   (parameterize ([current-load/use-compiled load-snapshot]
                  [moddep-current-open-input-file
                   (lambda (file)
-                    (define full (simple-form-path file))
+                    (define full (normalize-source-path (path-string->path file)))
                     (cond
                       [(hash-has-key? sources full)
                        (define text (hash-ref sources full))

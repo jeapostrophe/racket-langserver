@@ -291,4 +291,27 @@
             #:on-load (lambda (p) (hash-set! loaded (normalize-source-path p) #t))
             (lambda () (require-in-fresh-namespace target)))
           'ok)
-        (check-true (hash-has-key? loaded (normalize-source-path extra)))))))
+        (check-true (hash-has-key? loaded (normalize-source-path extra))))))
+
+  (test-case "preserves lexical paths under a symlinked project root"
+    (with-temp-dir
+      "compile-cache-symlink"
+      (lambda (root)
+        (define real-proj (build-path root "real-proj"))
+        (define link-proj (build-path root "link-proj"))
+        (make-directory real-proj)
+        (make-file-or-directory-link real-proj link-proj)
+        (define dep (build-path link-proj "dep.rkt"))
+        (define consumer (build-path link-proj "consumer.rkt"))
+        (write-text dep "#lang racket/base\n(provide val)\n(define val 'symlink-ok)\n")
+        (write-text consumer
+                    "#lang racket/base\n(require \"dep.rkt\")\n(provide stamp)\n(define stamp val)\n")
+        (define loaded (make-hash))
+        (check-equal?
+          (call-with-compile-cache
+            #:cache? (lambda (p) (directory-contains? link-proj p))
+            #:on-load (lambda (p) (hash-set! loaded p #t))
+            (lambda () (require-in-fresh-namespace consumer)))
+          'symlink-ok)
+        (check-true (file-exists? (build-path link-proj "compiled" "racket-langserver" "dep_rkt.zo")))
+        (check-true (hash-has-key? loaded (normalize-source-path dep)))))))
