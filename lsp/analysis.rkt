@@ -7,15 +7,18 @@
 (require json
          racket/class
          racket/contract
+         racket/file
          racket/set
          "../common/json-util.rkt"
          "../common/interfaces.rkt"
+         "../common/source.rkt"
          "../doclib/doc.rkt"
          "../doclib/hover.rkt"
          "../doclib/check-syntax.rkt"
          "../doclib/doc-trace.rkt"
          "../doclib/internal-types.rkt"
          "../common/path-util.rkt"
+         "compile-cache.rkt"
          "source-snapshot.rkt"
          "../workspace/source-store.rkt")
 
@@ -67,16 +70,19 @@
 ;;
 ;; buffers: Complete normalized path -> open buffer text, or `#f` when two
 ;;   buffers claim one path. Imports read these instead of disk files.
-;; roots: Directories whose modules load from source rather than from
-;;   compiled intermediates.
+;; roots: Directories whose modules load via `compiled/racket-langserver` when
+;;   no other open buffer differs from disk, or from source otherwise.
 ;; loaded: Box of an immutable table from module file to the buffer text it
 ;;   read or `#f`. This attempt's worker replaces the table with `box-cas!`
 ;;   while it expands. One box per attempt. The controller reads it while the
 ;;   worker may be killed; a mutable table could be left locked by the kill.
+;; compile-lock: Shared kill-safe compile lock from the controller, or `#f`
+;;   for single-worker callers.
 (struct/contract Analysis-Context
   ([buffers (hash/c path? (or/c #f string?) #:immutable #t)]
    [roots (listof path?)]
-   [loaded load-record?])
+   [loaded load-record?]
+   [compile-lock (or/c #f compile-cache-lock/c)])
   #:transparent)
 
 ;; Set by the scheduler for each attempt. `#f` analyses with ordinary loading.
@@ -151,6 +157,43 @@
 (module+ test-support
   (provide record-load!))
 
+(define (buffer-matches-disk? path text)
+  (and (string? text)
+       (with-handlers ([exn:fail:filesystem? (lambda (_) #f)])
+         (equal? text (file->string path)))))
+
+;; Skip `self-path` so editing the analyzed file still lets on-disk
+;; dependencies load from `compiled/racket-langserver`.
+(define (other-buffers-match-disk? buffers self-path)
+  (for/and ([(path text) (in-hash buffers)])
+    (or (equal? path self-path)
+        (buffer-matches-disk? path text))))
+
+(define (run-check-syntax-with-context doc snapshot context)
+  (define buffers (Analysis-Context-buffers context))
+  (define roots (Analysis-Context-roots context))
+  (define loaded (Analysis-Context-loaded context))
+  (define self-path (source-file-path (Source-Snapshot-source snapshot)))
+
+  (define (project-module? path)
+    (for/or ([root (in-list roots)])
+      (directory-contains? root path)))
+
+  (define (on-load path)
+    (record-load! loaded path (hash-ref buffers path #f)))
+
+  (if (other-buffers-match-disk? buffers self-path)
+      (call-with-compile-cache
+        (lambda () (doc-check-syntax doc))
+        #:cache? project-module?
+        #:on-load on-load
+        #:compile-lock (Analysis-Context-compile-lock context))
+      (call-with-source-snapshot
+        buffers
+        #:source? project-module?
+        #:on-load on-load
+        (lambda () (doc-check-syntax doc)))))
+
 ;; Run Check Syntax for `snapshot` on a private document. On success, install
 ;; the trace on that document before copying definition and hover facts.
 ;; Those extractors read the document after that installation.
@@ -159,14 +202,7 @@
   (define context (current-analysis-context))
   (define check-syntax-result
     (if context
-        (let ([roots (Analysis-Context-roots context)])
-          (call-with-source-snapshot
-            (Analysis-Context-buffers context)
-            #:source? (lambda (path) (for/or ([root (in-list roots)]) (directory-contains? root path)))
-            #:on-load (lambda (path)
-                        (record-load! (Analysis-Context-loaded context) path
-                                      (hash-ref (Analysis-Context-buffers context) path #f)))
-            (lambda () (doc-check-syntax doc))))
+        (run-check-syntax-with-context doc snapshot context)
         (doc-check-syntax doc)))
   (define trace (CSResult-trace check-syntax-result))
   (define succeeded? (CSResult-succeed? check-syntax-result))
