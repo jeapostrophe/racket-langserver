@@ -16,7 +16,7 @@
          "../doclib/doc-trace.rkt"
          "../doclib/internal-types.rkt"
          "../common/path-util.rkt"
-         "../common/source-snapshot.rkt"
+         "source-snapshot.rkt"
          "../workspace/source-store.rkt")
 
 (provide analyze-source

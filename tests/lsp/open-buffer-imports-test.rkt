@@ -10,7 +10,7 @@
            compiler/cm
            "../../common/path-util.rkt"
            "../../common/source.rkt"
-           "../../common/source-snapshot.rkt"
+           "../../lsp/source-snapshot.rkt"
            "../../common/time.rkt"
            "../../lsp/analysis.rkt"
            (submod "../../lsp/analysis.rkt" test-support)

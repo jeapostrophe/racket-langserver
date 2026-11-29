@@ -7,7 +7,7 @@
 (require racket/path
          setup/dirs
          syntax/modcode
-         "path-util.rkt")
+         "../common/path-util.rkt")
 
 (provide call-with-source-snapshot)
 
