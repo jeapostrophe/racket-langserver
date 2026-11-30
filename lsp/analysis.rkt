@@ -158,7 +158,7 @@
 
 (define (buffer-matches-disk? path text)
   (and (string? text)
-       (with-handlers ([exn:fail:filesystem? (lambda (_) #f)])
+       (with-handlers ([exn:fail? (lambda (_) #f)])
          (equal? text (file->string path)))))
 
 ;; Skip `self-path` so editing the analyzed file still lets on-disk

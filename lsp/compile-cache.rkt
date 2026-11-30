@@ -73,6 +73,7 @@
   (define load-cached
     (make-cached-loader (current-load/use-compiled) cacheable-module? compile-cached! on-load))
   (parameterize ([use-compiled-file-paths (prepend-cache-path (use-compiled-file-paths))]
+                 [current-path->mode #f]
                  [manager-skip-file-handler (make-skip-file-handler cacheable-module?)]
                  [parallel-lock-client lock-client]
                  [current-load/use-compiled load-cached])
