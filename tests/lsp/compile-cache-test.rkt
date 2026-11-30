@@ -447,4 +447,25 @@
           (check-equal? val 'legacy-chain (format "~a pass value" pass))
           (for ([expected (in-list (list consumer bridge mid leaf))])
             (check-true (hash-has-key? loaded (normalize-source-path expected))
-                        (format "~a pass should report ~a" pass expected))))))))
+                        (format "~a pass should report ~a" pass expected)))))))
+
+  (when (eq? (system-type 'os) 'unix)
+    (test-case "falls back to source loading in read-only directories"
+      (with-temp-dir
+        "compile-cache-readonly"
+        (lambda (root)
+          (define ro-dir (build-path root "ro"))
+          (define dep (build-path ro-dir "dep.rkt"))
+          (define consumer (build-path root "consumer.rkt"))
+          (write-text dep "#lang racket/base\n(provide val)\n(define val 'ro-ok)\n")
+          (write-text consumer
+                      "#lang racket/base\n(require \"ro/dep.rkt\")\n(provide stamp)\n(define stamp val)\n")
+          (dynamic-wind
+            (lambda () (file-or-directory-permissions ro-dir #o555))
+            (lambda ()
+              (define-values (val loaded) (load-cached-stamp root consumer))
+              (check-equal? val 'ro-ok)
+              (check-true (hash-has-key? loaded (normalize-source-path dep)))
+              (check-true (hash-has-key? loaded (normalize-source-path consumer)))
+              (check-false (directory-exists? (build-path ro-dir "compiled"))))
+            (lambda () (file-or-directory-permissions ro-dir #o755))))))))

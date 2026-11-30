@@ -140,8 +140,7 @@
       [(not (file-exists? source-path))
        (report-dep! source-path)
        ;; Never fall back to orphaned `.zo` files when the source is gone.
-       (parameterize ([use-compiled-file-paths '()])
-         (ordinary-load file expected-module))]
+       (load-module-from-source source-path expected-module)]
       [(not (load-module-source? expected-module))
        ;; Only satisfy `(#f submod)` probes from cache after `source-path` has
        ;; been checked; otherwise return without declaring so Racket requests
@@ -151,15 +150,37 @@
            (ordinary-load file expected-module)))]
       [else
        (report-dep! source-path)
-       (unless (set-member? checked source-path)
-         ;; Run `managed-compile-zo` directly rather than wrapping CM's load
-         ;; handler, which skips compilation when the namespace registry or
-         ;; `current-load/use-compiled` identity changes.
-         (compile-cached! source-path)
-         (set-add! checked source-path))
-       (report-transitive-deps! source-path)
-       (parameterize ([use-compiled-file-paths (list compile-cache-subpath)])
-         (ordinary-load file expected-module))])))
+       (define cached?
+         (with-handlers ([exn:fail:filesystem:errno?
+                          (lambda (e)
+                            (if (read-only-errno? (exn:fail:filesystem:errno-errno e))
+                                #f
+                                (raise e)))])
+           (unless (set-member? checked source-path)
+             ;; Run `managed-compile-zo` directly rather than wrapping CM's load
+             ;; handler, which skips compilation when the namespace registry or
+             ;; `current-load/use-compiled` identity changes.
+             (compile-cached! source-path)
+             (set-add! checked source-path))
+           #t))
+       (cond
+         [cached?
+          (report-transitive-deps! source-path)
+          (parameterize ([use-compiled-file-paths (list compile-cache-subpath)])
+            (ordinary-load file expected-module))]
+         [else
+          ;; Unwritable cache directory: load from source without clearing
+          ;; `use-compiled-file-paths` so nested libraries stay compiled.
+          (load-module-from-source source-path expected-module)])])))
+
+(define (load-module-from-source source-path expected-module)
+  (parameterize ([current-load-relative-directory (path-only source-path)]
+                 [current-module-declare-source source-path])
+    ((current-load) source-path expected-module)))
+
+;; POSIX EPERM/EACCES/EROFS; Windows ERROR_ACCESS_DENIED/ERROR_WRITE_PROTECT.
+(define (read-only-errno? errno)
+  (member errno '((1 . posix) (13 . posix) (30 . posix) (5 . windows) (19 . windows))))
 
 ;; `expected-module` has one of three forms:
 ;; - `#f`: non-module `load` (skip)
