@@ -53,21 +53,23 @@
   ;; on syntax/read errors, yet still unlocks and returns `#f` to waiters.
   ;; Re-run `managed-compile-zo` whenever `'lock` waited (`#f`) so a waiter
   ;; re-checks/re-compiles instead of loading a stale `.zo` left by a failure.
-  (define waited-on-lock? #f)
+  ;; Use a monotonic counter so nested `for-syntax` compilations do not clear
+  ;; an outer wait observation.
+  (define lock-wait-count 0)
   (define effective-lock (or compile-lock (parallel-lock-client)))
   (define lock-client
     (and effective-lock
          (lambda (cmd zo-path)
            (define result (effective-lock cmd zo-path))
            (when (and (eq? cmd 'lock) (not result))
-             (set! waited-on-lock? #t))
+             (set! lock-wait-count (add1 lock-wait-count)))
            result)))
 
   (define (compile-cached! source-path)
     (let loop ()
-      (set! waited-on-lock? #f)
+      (define before lock-wait-count)
       (managed-compile-zo source-path)
-      (when waited-on-lock?
+      (when (> lock-wait-count before)
         (loop))))
 
   (define load-cached
@@ -119,11 +121,18 @@
   (define (report-transitive-deps! source-path)
     (unless (set-member? walked-deps source-path)
       (set-add! walked-deps source-path)
+      ;; `compiler/depend` already walks normal `.rkt` chains transitively, so
+      ;; recursing on unchanged paths causes O(N^2) `.dep` reads. Only recurse
+      ;; when `resolve-legacy-ss` rewrites `.rkt` -> `.ss` across a boundary
+      ;; `compiler/depend` could not follow.
       (for ([raw-path (in-list (recorded-cache-deps source-path))])
-        (define dep-path (resolve-legacy-ss (normalize-source-path raw-path)))
+        (define normalized (normalize-source-path raw-path))
+        (define dep-path (resolve-legacy-ss normalized))
         (when (cacheable-module? dep-path)
           (report-dep! dep-path)
-          (report-transitive-deps! dep-path)))))
+          (if (equal? dep-path normalized)
+              (set-add! walked-deps dep-path)
+              (report-transitive-deps! dep-path))))))
 
   ;; `expected-module` is the module name Racket expects `file` to declare, or
   ;; `#f` for non-module loads (see `load-module-source?`).
