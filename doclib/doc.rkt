@@ -6,6 +6,7 @@
 ;; by a structure that provides thread safety, such as `SafeDoc`.
 
 (require "../common/interfaces.rkt"
+         (only-in "../common/json-util.rkt" omitted)
          "editor.rkt"
          "../common/source.rkt"
          "lazy-cache.rkt"
@@ -41,7 +42,8 @@
          "external/resyntax.rkt"
          "docs-helpers.rkt"
          "documentation-parser.rkt"
-         racket/format)
+         racket/format
+         srfi/2)
 
 (struct/contract Doc
   ([source Source?]
@@ -903,57 +905,73 @@
   (define pos* (doc-pos->abs-pos doc pos))
   (send (send (Doc-trace doc) get-declaration) module-binding-at pos*))
 
-(define (doc-completion-online-prefix token left-fragment cursor-pos)
-  ;; Only two token classes currently produce a useful module-path prefix in
-  ;; end-to-end completion behavior: `symbol` for ordinary path text such as
-  ;; `racket/base`, and `string` for quoted module paths such as
-  ;; `"racket/base"`.
-  ;;
-  ;; Other lexer classes either represent structural syntax or do not improve
-  ;; the prefix we can hand to the module-name completion backend, so we treat
-  ;; them the same as "no prefix".
-  (define (completion-prefix-token? token)
-    (memq (LexerEntry-type token)
-          '(string symbol)))
+(define (doc-completion-prefix-start token cursor-pos)
+  ;; Only `symbol` (identifiers / bare module paths) and the interior of
+  ;; plain `"..."` `string` tokens (excluding opening/closing `"`) form a
+  ;; replaceable completion prefix.
+  (and token
+       (match (LexerEntry-type token)
+         ['symbol (LexerEntry-start token)]
+         ['string
+          (define text (LexerEntry-text token))
+          (define token-start (LexerEntry-start token))
+          (and (string-prefix? text "\"")
+               (string-suffix? text "\"")
+               (< (add1 token-start) cursor-pos (LexerEntry-end token))
+               (add1 token-start))]
+         [_ #f])))
 
-  (cond
-    [(not token) left-fragment]
-    [(not (completion-prefix-token? token)) ""]
-    [(eq? (LexerEntry-type token) 'string)
-     (define token-start (LexerEntry-start token))
-     (define token-end (LexerEntry-end token))
-     (cond
-       [(or (= (sub1 cursor-pos) token-start)
-            (= (sub1 cursor-pos) (sub1 token-end)))
-        ""]
-       [else
-        (substring left-fragment 1)])]
-    [else left-fragment]))
+(define (doc-completion-edit-range doc prefix-start cursor-pos)
+  ;; LSP requires `textEdit.range` to stay on a single line.
+  (and-let* ([prefix-start prefix-start]
+             [range (abs-range->range doc prefix-start cursor-pos)]
+             [(= (Pos-line (Range-start range)) (Pos-line (Range-end range)))])
+    range))
 
-;; Completion: returns a CompletionList.
-(define/contract (doc-completion doc pos)
-  (-> Doc? Pos? CompletionList?)
+;; Returns completions at `pos`. Inside `'string` tokens, returns only online
+;; module-path completions (no identifier completions). When a single-line
+;; prefix exists, attaches its replacement range via `itemDefaults.editRange`
+;; if `#:use-item-defaults?` is `#t`, or per-item `textEdit` otherwise.
+(define/contract (doc-completion doc pos #:use-item-defaults? [use-item-defaults? #f])
+  (->* (Doc? Pos?) (#:use-item-defaults? boolean?) CompletionList?)
   (define doc-trace (Doc-trace doc))
   (define cursor-pos (doc-pos->abs-pos doc pos))
-  (define lexer-snapshot (doc-lexer-snapshot doc))
   (define token
     (and (positive? cursor-pos)
-         (lexer-snapshot-token-at lexer-snapshot (sub1 cursor-pos))))
-  (define left-fragment
-    (if (zero? cursor-pos)
-        ""
-        (doc-token-prefix-at doc (sub1 cursor-pos))))
-
+         (doc-token-at doc (sub1 cursor-pos))))
+  (define prefix-start
+    (doc-completion-prefix-start token cursor-pos))
   (define online-prefix
-    (doc-completion-online-prefix token left-fragment cursor-pos))
+    (if prefix-start
+        (substring (LexerEntry-text token)
+                   (- prefix-start (LexerEntry-start token))
+                   (- cursor-pos (LexerEntry-start token)))
+        ""))
+  (define edit-range
+    (doc-completion-edit-range doc prefix-start cursor-pos))
+  (define in-string?
+    (and token
+         (eq? (LexerEntry-type token) 'string)
+         (< cursor-pos (LexerEntry-end token))))
   (define completions
-    (append (send doc-trace get-completions)
-            (send doc-trace get-online-completions online-prefix)))
-  (define result
+    (if in-string?
+        (send doc-trace get-online-completions online-prefix)
+        (append (send doc-trace get-completions)
+                (send doc-trace get-online-completions online-prefix))))
+  (define item-edit-range
+    (and edit-range (not use-item-defaults?) edit-range))
+  (define items
     (for/list ([completion (in-list completions)])
-      (CompletionItem #:label (symbol->string completion))))
+      (define label (symbol->string completion))
+      (CompletionItem #:label label
+                      #:textEdit (if item-edit-range
+                                     (TextEdit #:range item-edit-range #:newText label)
+                                     omitted))))
   (CompletionList #:isIncomplete #t
-                  #:items result))
+                  #:itemDefaults (if (and edit-range use-item-defaults? (pair? items))
+                                     (CompletionListItemDefaults #:editRange edit-range)
+                                     omitted)
+                  #:items items))
 
 ;; Document-local capture only. A cross-file import is returned as a
 ;; `Module-Binding`. LSP composition turns that binding into a location only

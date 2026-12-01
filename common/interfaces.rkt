@@ -40,6 +40,7 @@
                    SignatureInformation
                    SignatureHelp
                    CompletionItem
+                   CompletionListItemDefaults
                    CompletionList
                    TextDocumentSyncKind
                    ContentChangeEvent-Incremental
@@ -201,10 +202,15 @@
   [signatures (listof SignatureInformation)])
 
 (define-json-struct CompletionItem
-  [label string?])
+  [label string?]
+  [textEdit (optional TextEdit)])
+
+(define-json-struct CompletionListItemDefaults
+  [editRange (optional Range)])
 
 (define-json-struct CompletionList
   [isIncomplete boolean?]
+  [itemDefaults (optional CompletionListItemDefaults)]
   [items (listof CompletionItem)])
 
 (define-json-enum TextDocumentSyncKind

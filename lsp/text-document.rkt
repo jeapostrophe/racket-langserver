@@ -26,6 +26,7 @@
          "workspace.rkt")
 
 (define client-capability-hierarchical-document-symbol? (make-parameter #f))
+(define client-capability-completion-edit-range? (make-parameter #f))
 
 ;;
 ;; Methods
@@ -101,7 +102,10 @@
   (match params
     [(hash-table ['textDocument (^TextDocumentIdentifier #:uri uri)]
                  ['position (jsexpr Pos pos)])
-     (success-from-doc id uri (λ (doc) (doc-completion doc pos)))]
+     (define use-item-defaults? (client-capability-completion-edit-range?))
+     (success-from-doc
+       id uri
+       (λ (doc) (doc-completion doc pos #:use-item-defaults? use-item-defaults?)))]
     [_
      (error-response id ErrorCode-InvalidParams "textDocument/completion failed")]))
 
@@ -305,4 +309,5 @@
     [full-semantic-tokens (exact-nonnegative-integer? jsexpr? . -> . visual-result/c)]
     [range-semantic-tokens (exact-nonnegative-integer? jsexpr? . -> . visual-result/c)])
 
-  client-capability-hierarchical-document-symbol?)
+  client-capability-hierarchical-document-symbol?
+  client-capability-completion-edit-range?)

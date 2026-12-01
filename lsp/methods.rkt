@@ -306,13 +306,16 @@
 
 (define (record-client-capabilities! capabilities)
   (workspace/client-capability-workspace/configuration?
-    (and (jsexpr-has-key? capabilities '(workspace configuration))
-         (jsexpr-ref capabilities '(workspace configuration))))
+    (jsexpr-ref capabilities '(workspace configuration) #f))
   (text-document/client-capability-hierarchical-document-symbol?
-    (and (jsexpr-has-key? capabilities
-                          '(textDocument documentSymbol hierarchicalDocumentSymbolSupport))
-         (jsexpr-ref capabilities
-                     '(textDocument documentSymbol hierarchicalDocumentSymbolSupport)))))
+    (jsexpr-ref capabilities
+                '(textDocument documentSymbol hierarchicalDocumentSymbolSupport)
+                #f))
+  (define completion-defaults
+    (jsexpr-ref capabilities '(textDocument completion completionList itemDefaults) '()))
+  (text-document/client-capability-completion-edit-range?
+    (and (list? completion-defaults)
+         (pair? (member "editRange" completion-defaults)))))
 
 (define (initialize-workspace-root! root-uri root-path)
   ;; A file `rootUri` and `rootPath` both become complete lexical paths here.

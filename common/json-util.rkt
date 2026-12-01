@@ -84,10 +84,21 @@
      (and (not (eq? next absent-key))
           (jsexpr-has-key? next (cdr keys)))]))
 
-(define (jsexpr-ref jsexpr keys)
-  (if (null? keys)
-      jsexpr
-      (jsexpr-ref (hash-ref jsexpr (car keys)) (cdr keys))))
+(define jsexpr-ref
+  (case-lambda
+    [(jsexpr keys)
+     (if (null? keys)
+         jsexpr
+         (jsexpr-ref (hash-ref jsexpr (car keys)) (cdr keys)))]
+    [(jsexpr keys default)
+     (cond
+       [(null? keys) jsexpr]
+       [(not (hash? jsexpr)) default]
+       [else
+        (define next (hash-ref jsexpr (car keys) absent-key))
+        (if (eq? next absent-key)
+            default
+            (jsexpr-ref next (cdr keys) default))])]))
 
 (define (jsexpr-set jsexpr keys v)
   (cond
@@ -972,3 +983,15 @@
            (define name (union-codec variant.lazy-codec-expr ...))
            (define pred-id (json-codec-pred? name))
            exports-def))]))
+
+(module+ test
+  (require rackunit)
+
+  (test-case "jsexpr-ref returns default on missing keys and non-hashes without masking #f"
+    (define data (hasheq 'a (hasheq 'b #f 'c 42) 'd 'null))
+    (check-equal? (jsexpr-ref data '(a b) #t) #f)
+    (check-equal? (jsexpr-ref data '(a c) #f) 42)
+    (check-equal? (jsexpr-ref data '(a missing) 'fallback) 'fallback)
+    (check-equal? (jsexpr-ref data '(d nested) 'fallback) 'fallback)
+    (check-exn exn:fail? (lambda () (jsexpr-ref data '(a missing))))
+    (check-exn exn:fail? (lambda () (jsexpr-ref data '(d nested))))))

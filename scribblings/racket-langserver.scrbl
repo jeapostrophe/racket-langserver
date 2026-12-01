@@ -168,17 +168,32 @@ To convert between structs and JSON-compatible @racket[hasheq] values, use @tt{-
   The @tt{range} field is the span to highlight in the current document.
 }
 
-@defstruct*[CompletionItem ([label string?])
+@defstruct*[CompletionItem ([label string?]
+                             [textEdit (or/c TextEdit? omitted?)])
             #:transparent]{
   One completion candidate shown by the client.
   The @tt{label} field is the display text for the candidate.
+  The optional @tt{textEdit} field specifies the replacement range and text
+  for the candidate when per-item edits are used; otherwise it is
+  @racket[omitted].
+}
+
+@defstruct*[CompletionListItemDefaults ([editRange (or/c Range? omitted?)])
+            #:transparent]{
+  Shared default fields on a @racket[CompletionList] for LSP 3.17 clients that
+  advertise @tt{itemDefaults} support.
+  The optional @tt{editRange} field holds the common replacement range for items
+  that omit @tt{textEdit}.
 }
 
 @defstruct*[CompletionList ([isIncomplete boolean?]
+                            [itemDefaults (or/c CompletionListItemDefaults? omitted?)]
                             [items (listof CompletionItem?)])
             #:transparent]{
   Completion response payload.
   The @tt{items} field contains candidate entries.
+  The optional @tt{itemDefaults} field carries shared @tt{editRange} metadata
+  when enabled and is @racket[omitted] otherwise.
   The @tt{isIncomplete} field is always @racket[#t], indicating clients should
   continue filtering, sorting and may request updated results as the prefix changes.
 }
@@ -771,10 +786,16 @@ Exceptions are noted in individual entries.
 }
 
 @defproc[(doc-completion [doc Doc?]
-                         [pos Pos?])
+                         [pos Pos?]
+                         [#:use-item-defaults? use-item-defaults? boolean? #f])
          CompletionList?]{
-  Returns completion candidates at @tt{pos}. The list is always marked incomplete
-  (@tt{isIncomplete} is @racket[#t]) since filtering is delegated to the client.
+  Returns completion candidates at @tt{pos}. Inside string literals, returns
+  only online module-path candidates (no identifier completions). When a
+  single-line replaceable prefix exists at @tt{pos}, attaches its replacement
+  range via @tt{itemDefaults.editRange} if @tt{use-item-defaults?} is
+  @racket[#t] and items exist, or per-item @tt{textEdit} otherwise. The list is
+  always marked incomplete (@tt{isIncomplete} is @racket[#t]) since filtering
+  is delegated to the client.
 }
 
 @defproc[(doc-definition [doc Doc?]
