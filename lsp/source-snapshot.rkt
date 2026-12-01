@@ -7,6 +7,7 @@
 (require racket/contract
          racket/path
          setup/dirs
+         (only-in srfi/2 and-let*)
          syntax/modcode
          "../common/path-util.rkt")
 
@@ -31,10 +32,10 @@
                             (find-user-collects-dir) (find-user-pkgs-dir)))))
 
 (define (installed-library? file)
-  (for/or ([root (in-list (append installed-roots
-                                  (map normalize-source-path
-                                       (current-library-collection-paths))))])
-    (directory-contains? root file)))
+  (or (for/or ([root (in-list installed-roots)])
+        (directory-contains? root file))
+      (for/or ([root (in-list (current-library-collection-paths))])
+        (directory-contains? (normalize-source-path root) file))))
 
 (define (path-string->path file)
   (if (path? file) file (string->path file)))
@@ -42,11 +43,11 @@
 ;; Apply Racket's `.rkt` -> `.ss` fallback when the requested `.rkt` file is
 ;; absent and a `.ss` file exists.
 (define (resolve-legacy-ss path [exists? file-exists?])
-  (define legacy (path-replace-extension path #".ss"))
-  (if (and (equal? (path-get-extension path) #".rkt")
-           (not (exists? path))
-           (exists? legacy))
-      legacy
+  (or (and-let* ([(equal? (path-get-extension path) #".rkt")]
+                 [(not (exists? path))]
+                 [legacy (path-replace-extension path #".ss")]
+                 [(exists? legacy)])
+        legacy)
       path))
 
 (define (call-with-source-snapshot sources proc

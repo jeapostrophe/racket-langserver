@@ -65,11 +65,14 @@
              (set! lock-wait-count (add1 lock-wait-count)))
            result)))
 
+  (define compile-zo (make-caching-managed-compile-zo))
+
   (define (compile-cached! source-path)
     (let loop ()
       (define before lock-wait-count)
-      (managed-compile-zo source-path)
+      (compile-zo source-path)
       (when (> lock-wait-count before)
+        (set! compile-zo (make-caching-managed-compile-zo))
         (loop))))
 
   (define load-cached
@@ -127,8 +130,8 @@
       ;; `compiler/depend` could not follow.
       (for ([raw-path (in-list (recorded-cache-deps source-path))])
         (define normalized (normalize-source-path raw-path))
-        (define dep-path (resolve-legacy-ss normalized))
-        (when (cacheable-module? dep-path)
+        (when (cacheable-module? normalized)
+          (define dep-path (resolve-legacy-ss normalized))
           (report-dep! dep-path)
           (if (equal? dep-path normalized)
               (set-add! walked-deps dep-path)
