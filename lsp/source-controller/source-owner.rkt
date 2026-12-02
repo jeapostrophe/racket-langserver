@@ -7,6 +7,7 @@
 (require racket/async-channel
          racket/class
          racket/contract
+         racket/list
          racket/match
          racket/path
          "../../common/debug.rkt"
@@ -96,7 +97,7 @@
    [closed-analysis Closed-Analysis-Cache?]
    [publisher Analysis-Publisher?]
    [compile-lock-custodian custodian?]
-   [(compile-lock #:mutable) (or/c #f compile-cache-lock/c)]
+   [(compile-lock #:mutable) (or/c #f Compile-Cache-Lock?)]
    [(analysis-accepted #:mutable) (-> any/c)]))
 
 ;; Timeouts are seconds. The workspace supplies publication only, not session
@@ -260,7 +261,7 @@
   (define buffers (open-buffer-texts controller))
   (define folders (workspace-folders (Source-Controller-workspace controller)))
   (Analysis-Context buffers
-                    (append folders (map path-only (hash-keys buffers)))
+                    (remove-duplicates (append folders (map path-only (hash-keys buffers))))
                     (box (hash))
                     (controller-compile-lock! controller)))
 

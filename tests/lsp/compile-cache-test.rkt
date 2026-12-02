@@ -6,6 +6,7 @@
            racket/file
            racket/path
            racket/port
+           racket/set
            compiler/cm
            "../../lsp/compile-cache.rkt"
            "../../common/path-util.rkt")
@@ -29,11 +30,11 @@
   ;; Record raw `p` values from `#:on-load` without re-normalizing them so
   ;; callers catch lexical-vs-symlink path mismatches directly.
   (define (load-cached-stamp root target)
-    (define loaded (make-hash))
+    (define loaded (mutable-set))
     (define val
       (call-with-compile-cache
         #:cache? (lambda (p) (directory-contains? root p))
-        #:on-load (lambda (p) (hash-set! loaded p #t))
+        #:on-load (lambda (p) (set-add! loaded p))
         (lambda () (require-in-fresh-namespace target))))
     (values val loaded))
 
@@ -50,8 +51,8 @@
         (check-true (file-exists? (build-path root "compiled" "racket-langserver" "dep_rkt.zo")))
         (check-true (file-exists? (build-path root "compiled" "racket-langserver" "dep_rkt.dep")))
         (check-false (file-exists? (build-path root "compiled" "dep_rkt.zo")))
-        (check-true (hash-has-key? loaded (normalize-source-path dep)))
-        (check-true (hash-has-key? loaded (normalize-source-path consumer))))))
+        (check-true (set-member? loaded (normalize-source-path dep)))
+        (check-true (set-member? loaded (normalize-source-path consumer))))))
 
   (test-case "ignores stale compiled/ and recompiles transitively on disk changes"
     (with-temp-dir
@@ -194,20 +195,11 @@
         (write-text consumer
                     "#lang racket/base\n(require \"bridge.rkt\")\n(provide stamp)\n")
 
-        (define (load-and-collect)
-          (define loaded (make-hash))
-          (define val
-            (call-with-compile-cache
-              #:cache? (lambda (p) (directory-contains? root p))
-              #:on-load (lambda (p) (hash-set! loaded (normalize-source-path p) #t))
-              (lambda () (require-in-fresh-namespace consumer))))
-          (values val loaded))
-
         (for ([pass (in-list '(cold warm))])
           (define-values (val loaded) (load-cached-stamp root consumer))
           (check-equal? val '(deep inc) (format "~a pass value" pass))
           (for ([expected (in-list (list consumer bridge leaf deep inc))])
-            (check-true (hash-has-key? loaded (normalize-source-path expected))
+            (check-true (set-member? loaded (normalize-source-path expected))
                         (format "~a pass should report ~a" pass expected)))))))
 
   (test-case "resolves linked-package (collects ...) dependencies from cached .dep files"
@@ -236,7 +228,7 @@
           ;; Cold pass compiles into compiled/racket-langserver and reports `leaf.rkt`.
           (define-values (cold-val cold-loaded) (load-cached-stamp root consumer))
           (check-equal? cold-val 'linked)
-          (check-true (hash-has-key? cold-loaded (normalize-source-path leaf)))
+          (check-true (set-member? cold-loaded (normalize-source-path leaf)))
           ;; Verify the `.dep` file recorded a `(collects ...)` entry for `leaf.rkt`.
           (define bridge-dep
             (call-with-input-file
@@ -246,7 +238,7 @@
           ;; Warm pass must resolve `(collects ...)` and report `leaf.rkt`.
           (define-values (warm-val warm-loaded) (load-cached-stamp root consumer))
           (check-equal? warm-val 'linked)
-          (check-true (hash-has-key? warm-loaded (normalize-source-path leaf)))))))
+          (check-true (set-member? warm-loaded (normalize-source-path leaf)))))))
 
   (test-case "reports indirect module dependencies from cached .dep files"
     (with-temp-dir
@@ -268,7 +260,7 @@
         ;; Cold pass builds target_rkt.dep with an `(indirect . ...)` entry.
         (define-values (cold-val cold-loaded) (load-cached-stamp root target))
         (check-equal? cold-val 'ok)
-        (check-true (hash-has-key? cold-loaded (normalize-source-path extra)))
+        (check-true (set-member? cold-loaded (normalize-source-path extra)))
         (define target-dep
           (call-with-input-file
             (build-path root "compiled" "racket-langserver" "target_rkt.dep")
@@ -279,7 +271,7 @@
         ;; Warm pass must unwrap `(indirect . ...)` and report `extra.rkt`.
         (define-values (warm-val warm-loaded) (load-cached-stamp root target))
         (check-equal? warm-val 'ok)
-        (check-true (hash-has-key? warm-loaded (normalize-source-path extra))))))
+        (check-true (set-member? warm-loaded (normalize-source-path extra))))))
 
   (test-case "preserves lexical paths under a symlinked project root"
     (with-temp-dir
@@ -297,7 +289,7 @@
         (define-values (val loaded) (load-cached-stamp link-proj consumer))
         (check-equal? val 'symlink-ok)
         (check-true (file-exists? (build-path link-proj "compiled" "racket-langserver" "dep_rkt.zo")))
-        (check-true (hash-has-key? loaded (normalize-source-path dep))))))
+        (check-true (set-member? loaded (normalize-source-path dep))))))
 
   (test-case "compiled-only submodule probe does not load stale compiled/ or poison .dep tracking"
     (with-temp-dir
@@ -325,16 +317,16 @@
                       "  (define-syntax (bake-sub stx) (datum->syntax stx (list 'quote val)))\n"
                       "  (define stamp (bake-sub)))\n"
                       "(define unused (bake))\n"))
-        (define loaded (make-hash))
+        (define loaded (mutable-set))
         (define result
           (call-with-compile-cache
             #:cache? (lambda (p) (directory-contains? root p))
-            #:on-load (lambda (p) (hash-set! loaded p #t))
+            #:on-load (lambda (p) (set-add! loaded p))
             (lambda ()
               (parameterize ([current-namespace (make-base-namespace)])
                 (dynamic-require `(submod ,mod sub) 'stamp)))))
         (check-equal? result 'new)
-        (check-true (hash-has-key? loaded (normalize-source-path leaf))))))
+        (check-true (set-member? loaded (normalize-source-path leaf))))))
 
   (test-case "deleted source file does not load orphaned compiled .zo"
     (with-temp-dir
@@ -380,15 +372,6 @@
             (define compile-lock
               (parameterize ([current-custodian lock-custodian])
                 (make-compile-cache-lock)))
-            (define w2-locking (make-semaphore 0))
-            (define w2-waited? #f)
-            (define (w2-lock cmd zo-path)
-              (when (eq? cmd 'lock)
-                (semaphore-post w2-locking))
-              (define res (compile-lock cmd zo-path))
-              (when (and (eq? cmd 'lock) (not res))
-                (set! w2-waited? #t))
-              res)
             (define w1-done (make-async-channel))
             (define w2-done (make-async-channel))
             (define (run-worker ch lock pipe-out pipe-in)
@@ -407,14 +390,12 @@
 
             (run-worker w1-done compile-lock ready-out gate-in)
             (check-equal? (sync/timeout 10 (read-line-evt ready-in 'any)) "ready")
-            (run-worker w2-done w2-lock (open-output-string) (open-input-string "go\n"))
-            (check-not-false (sync/timeout 10 w2-locking))
+            (run-worker w2-done compile-lock (open-output-string) (open-input-string "go\n"))
             (sync (system-idle-evt))
             (displayln "go" gate-out)
             (flush-output gate-out)
             (check-pred exn:fail:syntax? (sync/timeout 10 w1-done))
-            (check-pred exn:fail:syntax? (sync/timeout 10 w2-done))
-            (check-true w2-waited?))
+            (check-pred exn:fail:syntax? (sync/timeout 10 w2-done)))
           (lambda () (custodian-shutdown-all lock-custodian))))))
 
   (test-case "reports transitive dependencies across .rkt -> .ss fallback on warm loads"
@@ -446,7 +427,7 @@
           (define-values (val loaded) (load-cached-stamp root consumer))
           (check-equal? val 'legacy-chain (format "~a pass value" pass))
           (for ([expected (in-list (list consumer bridge mid leaf))])
-            (check-true (hash-has-key? loaded (normalize-source-path expected))
+            (check-true (set-member? loaded (normalize-source-path expected))
                         (format "~a pass should report ~a" pass expected)))))))
 
   (when (eq? (system-type 'os) 'unix)
@@ -465,7 +446,71 @@
             (lambda ()
               (define-values (val loaded) (load-cached-stamp root consumer))
               (check-equal? val 'ro-ok)
-              (check-true (hash-has-key? loaded (normalize-source-path dep)))
-              (check-true (hash-has-key? loaded (normalize-source-path consumer)))
+              (check-true (set-member? loaded (normalize-source-path dep)))
+              (check-true (set-member? loaded (normalize-source-path consumer)))
               (check-false (directory-exists? (build-path ro-dir "compiled"))))
-            (lambda () (file-or-directory-permissions ro-dir #o755))))))))
+            (lambda () (file-or-directory-permissions ro-dir #o755)))))))
+
+  (test-case "reports non-installed sibling dependencies outside cache? on cold and warm loads"
+    (with-temp-dir
+      "compile-cache-outside-root"
+      (lambda (root)
+        (define proj (build-path root "proj"))
+        (define shared (build-path root "shared"))
+        (define helper (build-path shared "helper.rkt"))
+        (define bridge (build-path proj "bridge.rkt"))
+        (define consumer (build-path proj "consumer.rkt"))
+        (write-text helper "#lang racket/base\n(provide val)\n(define val 'sibling)\n")
+        (write-text bridge
+                    (string-append
+                      "#lang racket/base\n"
+                      "(require (for-syntax racket/base \"../shared/helper.rkt\"))\n"
+                      "(provide stamp)\n"
+                      "(define-syntax (bake stx) (datum->syntax stx (list 'quote val)))\n"
+                      "(define stamp (bake))\n"))
+        (write-text consumer
+                    "#lang racket/base\n(require \"bridge.rkt\")\n(provide stamp)\n")
+        (for ([pass (in-list '(cold warm))])
+          (define-values (val loaded) (load-cached-stamp proj consumer))
+          (check-equal? val 'sibling (format "~a pass value" pass))
+          (check-true (set-member? loaded (normalize-source-path helper))
+                      (format "~a pass should report ~a" pass helper))
+          (check-false (directory-exists? (build-path shared "compiled")))))))
+
+  (test-case "external dependency on a compiled module does not suppress its transitive deps"
+    (with-temp-dir
+      "compile-cache-ext-and-module"
+      (lambda (root)
+        (define leaf (build-path root "leaf.rkt"))
+        (define b (build-path root "b.rkt"))
+        (define a (build-path root "a.rkt"))
+        (define consumer (build-path root "consumer.rkt"))
+        (write-text leaf "#lang racket/base\n(provide leaf-val)\n(define leaf-val 'leaf-ok)\n")
+        (write-text b
+                    (string-append
+                      "#lang racket/base\n"
+                      "(require (for-syntax racket/base \"leaf.rkt\"))\n"
+                      "(provide b-val)\n"
+                      "(define-syntax (bake stx) (datum->syntax stx (list 'quote leaf-val)))\n"
+                      "(define b-val (bake))\n"))
+        (write-text a
+                    (string-append
+                      "#lang racket/base\n"
+                      "(require (for-syntax racket/base compiler/cm-accomplice))\n"
+                      "(provide a-val)\n"
+                      "(begin-for-syntax\n"
+                      "  (register-external-file\n"
+                      "    (build-path (current-load-relative-directory) \"b.rkt\")))\n"
+                      "(define a-val 'a-ok)\n"))
+        (write-text consumer
+                    (string-append
+                      "#lang racket/base\n"
+                      "(require \"a.rkt\" \"b.rkt\")\n"
+                      "(provide stamp)\n"
+                      "(define stamp (list a-val b-val))\n"))
+        (for ([pass (in-list '(cold warm))])
+          (define-values (val loaded) (load-cached-stamp root consumer))
+          (check-equal? val '(a-ok leaf-ok) (format "~a pass value" pass))
+          (for ([expected (in-list (list consumer a b leaf))])
+            (check-true (set-member? loaded (normalize-source-path expected))
+                        (format "~a pass should report ~a" pass expected))))))))

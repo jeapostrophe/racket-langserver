@@ -81,7 +81,7 @@
   ([buffers (hash/c path? (or/c #f string?) #:immutable #t)]
    [roots (listof path?)]
    [loaded load-record?]
-   [compile-lock compile-cache-lock/c])
+   [compile-lock Compile-Cache-Lock?])
   #:transparent)
 
 ;; Set by the scheduler for each attempt. `#f` analyses with ordinary loading.
