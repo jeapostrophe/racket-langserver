@@ -261,9 +261,6 @@
   ; to compute code actions is the provided range.
   [diagnostics (listof Diagnostic)]
   ; Requested kind of actions to return.
-  ;
-  ; Actions not of this kind are filtered out by the client before being
-  ; shown. So servers can omit computing them.
   [only? (listof CodeActionKind)]
   ; The reason why code actions were requested.
   [triggerKind? CodeActionTriggerKind])

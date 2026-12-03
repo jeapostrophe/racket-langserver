@@ -80,12 +80,15 @@
   (match params
     [(hash-table ['textDocument (^TextDocumentIdentifier #:uri uri)]
                  ['range (jsexpr Range range)]
-                 ; TODO: _ctx has three fields
-                 ; 1. `diagnostics`
-                 ; 2. `only: CodeActionKind[]` server should use this to filter out client-unwanted code action
-                 ; 3. `triggerKind?: CodeActionTriggerKind` the reason why code action were requested
-                 ['context _ctx])
-     (success-from-doc id uri (λ (doc) (doc-code-action doc range)))]
+                 ['context (^CodeActionContext #:only? code-action-kinds)])
+     (success-from-doc id uri
+                       (λ (doc)
+                         (define code-actions (doc-code-action doc range))
+
+                         ; Actions not of this kind are filtered out by the client before being shown. So servers can omit computing them.
+                         (for/list ([a code-actions]
+                                    #:when (member (CodeAction-kind a) code-action-kinds))
+                           a)))]
     [_ (error-response id ErrorCode-InvalidParams "textDocument/codeAction failed")]))
 
 ;; Signature Help request
