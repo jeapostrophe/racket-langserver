@@ -259,11 +259,14 @@
   ; for the given range. There is no guarantee that these accurately reflect
   ; the error state of the resource. The primary parameter
   ; to compute code actions is the provided range.
-  [diagnostics (listof Diagnostic)]
+  ;
+  ; NOTE: Ignore type here to avoid decoding problem: Our Diagnostic struct has different required fields compared to LSP spec, which can make this API fail for valid input.
+  ; This is fine for now since `code-action` doesn't use this field yet, hence I make a loose definition here.
+  [diagnostics (contract list?)]
   ; Requested kind of actions to return.
-  [only? (listof CodeActionKind)]
+  [only (optional (listof CodeActionKind))]
   ; The reason why code actions were requested.
-  [triggerKind? CodeActionTriggerKind])
+  [triggerKind (optional CodeActionTriggerKind)])
 
 ;; VersionedTextDocumentIdentifier
 (define-json-struct DocIdentifier

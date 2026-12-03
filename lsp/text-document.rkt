@@ -80,15 +80,18 @@
   (match params
     [(hash-table ['textDocument (^TextDocumentIdentifier #:uri uri)]
                  ['range (jsexpr Range range)]
-                 ['context (^CodeActionContext #:only? kinds)])
+                 ['context (^CodeActionContext #:only kinds)])
      (success-from-doc id uri
                        (λ (doc)
                          (define code-actions (doc-code-action doc range))
 
-                         ; Actions not of this kind are filtered out by the client before being shown. So servers can omit computing them.
-                         (for/list ([a code-actions]
-                                    #:when (member (CodeAction-kind a) kinds))
-                           a)))]
+                         (cond
+                           [(omitted? kinds) code-actions]
+                           [else
+                            ; Actions not of this kind are filtered out by the client before being shown. So servers can omit computing them.
+                            (for/list ([a code-actions]
+                                       #:when (member (CodeAction-kind a) kinds))
+                              a)])))]
     [_ (error-response id ErrorCode-InvalidParams "textDocument/codeAction failed")]))
 
 ;; Signature Help request
