@@ -47,7 +47,6 @@
                    ContentChangeEvent-Full
                    ContentChangeEvent
                    TextDocumentIdentifier
-                   CodeActionKind
                    CodeActionTriggerKind
                    CodeActionContext
                    DocIdentifier
@@ -237,17 +236,6 @@
 (define-json-struct TextDocumentIdentifier
   [uri string?])
 
-(define-json-enum CodeActionKind
-  [Empty ""]
-  [QuickFix "quickfix"]
-  [Refactor "refactor"]
-  [RefactorExtract "refactor.extract"]
-  [RefactorInline "refactor.inline"]
-  [RefactorRewrite "refactor.rewrite"]
-  [Source "source"]
-  [SourceOrganizeImports "source.organizeImports"]
-  [SourceFixAll "source.fixAll"])
-
 (define-json-enum CodeActionTriggerKind
   [Invoked 1]
   [Automatic 2])
@@ -264,7 +252,7 @@
   ; This is fine for now since `code-action` doesn't use this field yet, hence I make a loose definition here.
   [diagnostics (contract list?)]
   ; Requested kind of actions to return.
-  [only (optional (listof CodeActionKind))]
+  [only (optional (listof string?))]
   ; The reason why code actions were requested.
   [triggerKind (optional CodeActionTriggerKind)])
 
