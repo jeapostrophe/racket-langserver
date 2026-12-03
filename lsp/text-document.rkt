@@ -6,6 +6,7 @@
          racket/match
          racket/list
          racket/contract
+         racket/string
          "../common/interfaces.rkt"
          "../common/json-util.rkt"
          "responses.rkt"
@@ -24,6 +25,8 @@
          "../common/source.rkt"
          "lsp.rkt"
          "workspace.rkt")
+
+(module+ test (require rackunit))
 
 (define client-capability-hierarchical-document-symbol? (make-parameter #f))
 (define client-capability-completion-edit-range? (make-parameter #f))
@@ -90,9 +93,20 @@
                            [else
                             ; Actions not of this kind are filtered out by the client before being shown. So servers can omit computing them.
                             (for/list ([a code-actions]
-                                       #:when (member (CodeAction-kind a) kinds))
+                                       #:when (kind-matches? (CodeAction-kind a) kinds))
                               a)])))]
     [_ (error-response id ErrorCode-InvalidParams "textDocument/codeAction failed")]))
+
+(define (kind-matches? kind only-kinds)
+  (for/or ([k (in-list only-kinds)])
+    (or (string=? kind k)
+        (string-prefix? kind (string-append k ".")))))
+
+(module+ test
+  (check-true (kind-matches? "refactor" (list "refactor")))
+  (check-true (kind-matches? "refactor.only" (list "refactor")))
+  (check-false (kind-matches? "quickfix" (list "refactor")))
+  (check-false (kind-matches? "refactor" (list "refactor.extract"))))
 
 ;; Signature Help request
 (define (signatureHelp id params)
