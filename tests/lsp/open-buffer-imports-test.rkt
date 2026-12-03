@@ -10,7 +10,7 @@
            compiler/cm
            "../../common/path-util.rkt"
            "../../common/source.rkt"
-           "../../common/source-snapshot.rkt"
+           "../../lsp/source-snapshot.rkt"
            "../../common/time.rkt"
            "../../lsp/analysis.rkt"
            (submod "../../lsp/analysis.rkt" test-support)
@@ -150,4 +150,56 @@
                         (open-buffer "dependency.rkt")
                         (async-channel-put opened 'returned)))
               (check-eq? (await opened 30) 'returned)))
-          (lambda () (custodian-shutdown-all custodian)))))))
+          (lambda () (custodian-shutdown-all custodian))))))
+
+  (test-case "clean other buffers use compiled/racket-langserver even when analyzed buffer has unsaved edits"
+    (with-project
+      (lambda (session root)
+        (define dep (build-path root "dep.rkt"))
+        (define consumer (build-path root "consumer.rkt"))
+        (define dep-text (provider "helper"))
+        (write-text dep dep-text)
+        (write-text consumer "#lang racket/base\n")
+        (open! session dep dep-text)
+        (open! session consumer
+               "#lang racket/base\n(require \"dep.rkt\")\n(helper 1)\n")
+        (await-errors session consumer #f)
+        (check-true (file-exists? (build-path root "compiled" "racket-langserver" "dep_rkt.zo")))
+        (check-false (file-exists? (build-path root "compiled" "dep_rkt.zo"))))))
+
+  (test-case "unsaved edit in another buffer falls back to source-snapshot and reverting returns to compile-cache"
+    (with-project
+      (lambda (session root)
+        (define (leaf value)
+          (format "#lang racket/base\n(provide stamp)\n(define stamp '~a)\n" value))
+        (define leaf-path (build-path root "leaf.rkt"))
+        (define bridge (build-path root "bridge.rkt"))
+        (define consumer (build-path root "consumer.rkt"))
+        (define cached-bridge (build-path root "compiled" "racket-langserver" "bridge_rkt.zo"))
+        (write-text leaf-path (leaf "old"))
+        (write-text bridge
+                    (string-append
+                      "#lang racket/base\n"
+                      "(require (for-syntax racket/base \"leaf.rkt\"))\n"
+                      "(provide stamp)\n"
+                      "(define-syntax (bake stx) (datum->syntax stx (list 'quote stamp)))\n"
+                      "(define stamp (bake))\n"))
+        (define consumer-expecting-old
+          (string-append
+            "#lang racket/base\n"
+            "(require (for-syntax racket/base \"bridge.rkt\"))\n"
+            "(begin-for-syntax\n"
+            "  (unless (eq? stamp 'old) (raise-syntax-error #f \"unexpected stamp\" #'stamp)))\n"))
+        (write-text consumer consumer-expecting-old)
+        (open! session consumer consumer-expecting-old)
+        (await-errors session consumer #f)
+        (check-true (file-exists? cached-bridge))
+        ;; Opening leaf.rkt with an unsaved edit switches consumer to source-snapshot fallback.
+        (open! session leaf-path (leaf "new"))
+        (await-errors session consumer #t)
+        ;; Delete cached bridge .zo so returning to compile-cache mode proves recompilation.
+        (delete-file cached-bridge)
+        ;; Reverting leaf.rkt to match disk returns consumer to cached compilation.
+        (change! session leaf-path (leaf "old") 1)
+        (await-errors session consumer #f)
+        (check-true (file-exists? cached-bridge))))))

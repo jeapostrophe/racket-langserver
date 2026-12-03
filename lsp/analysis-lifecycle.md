@@ -137,15 +137,18 @@ Its folders are also project roots for imported modules, as described below.
 ## Imports from open buffers
 
 Each analysis attempt carries an `Analysis-Context`: an immutable table of the
-open file buffers taken when the attempt is requested, the project roots, and a
-table the worker fills with every module file the expansion loads. An import
-of a file with an open buffer reads that buffer, unsaved edits included. Two
-buffers for one path make that import an error rather than a choice between
-them. Modules below a workspace folder or the directory of an open buffer load
-from source, so a compiled file written before an unsaved or saved change
-cannot keep an older macro expansion. Libraries in installed collections keep
-ordinary compiled loading, even below a project root. Analysis never writes
-compiled files.
+open file buffers taken when the attempt is requested, the project roots, a
+table the worker fills with every module file the expansion loads, and a
+controller-owned kill-safe compile lock. An import of a file with an open buffer
+reads that buffer, unsaved edits included. Two buffers for one path make that
+import an error rather than a choice between them. When no other open buffer
+differs from disk, modules below a workspace folder or the directory of an open
+buffer compile and load through `compiled/racket-langserver` (leaving ordinary
+`compiled/` untouched), using the shared compile lock and `.dep` traversal to
+track transitive project dependencies. When any other open buffer differs from
+disk, those project modules load from source via `source-snapshot` instead so
+a compiled file cannot retain an older macro expansion. Libraries in installed
+collections keep ordinary compiled loading, even below a project root.
 
 The controller keeps, for each open buffer, the module files its accepted
 analysis loaded. Opening, editing or closing a buffer starts a new attempt for

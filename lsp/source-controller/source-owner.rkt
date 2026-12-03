@@ -7,6 +7,7 @@
 (require racket/async-channel
          racket/class
          racket/contract
+         racket/list
          racket/match
          racket/path
          "../../common/debug.rkt"
@@ -18,6 +19,7 @@
          "../../workspace/current.rkt"
          "../../workspace/state.rkt"
          "../analysis.rkt"
+         "../compile-cache.rkt"
          "../safedoc.rkt"
          "../resyntax-place.rkt"
          "analysis-scheduler.rkt"
@@ -94,6 +96,8 @@
    [scheduler Analysis-Scheduler?]
    [closed-analysis Closed-Analysis-Cache?]
    [publisher Analysis-Publisher?]
+   [compile-lock-custodian custodian?]
+   [(compile-lock #:mutable) (or/c #f Compile-Cache-Lock?)]
    [(analysis-accepted #:mutable) (-> any/c)]))
 
 ;; Timeouts are seconds. The workspace supplies publication only, not session
@@ -113,7 +117,8 @@
                      (make-analysis-scheduler events #:analyze analyze #:resyntax resyntax
                                               #:slots slots #:timeout analysis-timeout)
                      (make-closed-analysis-cache closed-analysis-limit)
-                     (make-analysis-publisher workspace) void))
+                     (make-analysis-publisher workspace)
+                     (make-custodian) #f void))
 
 (define current-source-controller (make-parameter (make-source-controller)))
 
@@ -226,21 +231,39 @@
             (Source-Snapshot-revision (Available-Analysis-snapshot available)))
        (Available-Analysis-completion-evt available)))
 
+;; Initialize the controller's compile lock lazily on the consumer thread so
+;; constructing a default `current-source-controller` spawns no idle thread.
+(define (controller-compile-lock! controller)
+  (or (Source-Controller-compile-lock controller)
+      (let ([lock (parameterize ([current-custodian
+                                  (Source-Controller-compile-lock-custodian controller)])
+                    (make-compile-cache-lock))])
+        (set-Source-Controller-compile-lock! controller lock)
+        lock)))
+
+;; Snapshot open file buffer texts under each buffer's read lock; call without
+;; holding a buffer lock.
+(define (open-buffer-texts controller)
+  (for/fold ([buffers (hash)])
+            ([entry (in-list (source-store-buffers (Source-Controller-store controller)))])
+    (define path (source-file-path (car entry)))
+    (if path
+        (hash-set buffers path
+                  (and (not (hash-has-key? buffers path))
+                       (string->immutable-string (with-read-doc (cdr entry) doc-get-text))))
+        buffers)))
+
 ;; Editor state for one analysis: open file buffers supply imports, and
-;; project folders and buffer directories load from source. Reads every buffer
-;; under its read lock; call without holding a buffer lock.
+;; project folders and buffer directories use `compiled/racket-langserver`
+;; when no other open buffer differs from disk, or load from source otherwise.
+;; Call without holding a buffer lock.
 (define (analysis-context controller)
-  (define buffers
-    (for/fold ([buffers (hash)])
-              ([entry (in-list (source-store-buffers (Source-Controller-store controller)))])
-      (define path (source-file-path (car entry)))
-      (if path
-          (hash-set buffers path
-                    (and (not (hash-has-key? buffers path))
-                         (string->immutable-string (with-read-doc (cdr entry) doc-get-text))))
-          buffers)))
+  (define buffers (open-buffer-texts controller))
   (define folders (workspace-folders (Source-Controller-workspace controller)))
-  (Analysis-Context buffers (append folders (map path-only (hash-keys buffers))) (box (hash))))
+  (Analysis-Context buffers
+                    (remove-duplicates (append folders (map path-only (hash-keys buffers))))
+                    (box (hash))
+                    (controller-compile-lock! controller)))
 
 ;; Whether the accepted analysis of `source`, or the attempt now running for
 ;; it, has loaded `path`. An attempt that has not reached `path` reads it from
@@ -285,7 +308,7 @@
 (define (stale-imports? controller product)
   (define dependencies (Analysis-Product-dependencies product))
   (and dependencies
-       (let ([buffers (Analysis-Context-buffers (analysis-context controller))])
+       (let ([buffers (open-buffer-texts controller)])
          (for/or ([(path text) (in-hash dependencies)])
            (not (equal? text (hash-ref buffers path #f)))))))
 
@@ -494,5 +517,6 @@
   (unless (source-controller-stopped? controller)
     (semaphore-post (Source-Controller-shutdown controller))
     (stop-analysis-scheduler! (Source-Controller-scheduler controller))
+    (custodian-shutdown-all (Source-Controller-compile-lock-custodian controller))
     (stop-disk-reader! (Source-Controller-reader controller) (Source-Failure 'shutdown))
     (clear-closed-analysis! (Source-Controller-closed-analysis controller))))
