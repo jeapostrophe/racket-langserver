@@ -99,8 +99,10 @@
 
 (define (kind-matches? kind only-kinds)
   (for/or ([k (in-list only-kinds)])
-    (or (string=? kind k)
-        (string-prefix? kind (string-append k ".")))))
+    (define n (string-length k))
+    (and (string-prefix? kind k)
+         (or (= (string-length kind) n)
+             (char=? (string-ref kind n) #\.)))))
 
 (module+ test
   (check-true (kind-matches? "refactor" (list "refactor")))
