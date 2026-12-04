@@ -82,7 +82,7 @@
 
   (define (accept! server controller gate wire)
     (release-gate! gate)
-    (send server process-source-event (await (source-controller-events controller) 90))
+    (send server process-source-event (await (source-controller-events controller) 20))
     (check-equal? (hash-ref (await wire) 'method) "textDocument/publishDiagnostics"))
 
   (define (take-refresh! wire method)
@@ -191,7 +191,7 @@
         (define last (await gates))
         (define stopped (capture-query server controller 14 'inlay-hints))
         (release-gate! last)
-        (define late-success (await (source-controller-events controller) 90))
+        (define late-success (await (source-controller-events controller) 20))
         (source-controller-shutdown! controller)
         (send server process-source-event late-success)
         (send server process-source-event stopped)

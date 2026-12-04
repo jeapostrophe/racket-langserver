@@ -194,12 +194,12 @@
   (-> Session? jsexpr? void?)
   (async-channel-put (Session-clients session) req))
 
-(define/contract (client-wait-response session req [timeout 90])
+(define/contract (client-wait-response session req [timeout 20])
   (->* (Session? jsexpr?) (real?) jsexpr?)
   (response session (hash-ref req 'id) timeout))
 
 (define (client-wait-notification session)
-  (await (Session-notifications session) 90))
+  (await (Session-notifications session) 20))
 
 (define/contract (make-request session method params)
   (-> Session? string? jsexpr? jsexpr?)

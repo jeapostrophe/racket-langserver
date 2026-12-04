@@ -20,7 +20,7 @@
       (proc lsp)
       (close! lsp uri))))
 
-(define (lsp-result! lsp method uri [extra (hasheq)] [timeout 90])
+(define (lsp-result! lsp method uri [extra (hasheq)] [timeout 20])
   (define req (make-request lsp method (hash-set extra 'textDocument (hasheq 'uri uri))))
   (client-send lsp req)
   (define resp (client-wait-response lsp req timeout))

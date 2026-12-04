@@ -28,7 +28,7 @@
     (with-read-safedoc (Visual-Buffer-safe-doc buffer) SafeDoc-analysis-completion))
 
   (define (await-visual buffer)
-    (drive-controller (Visual-Buffer-controller buffer) (visual-completion buffer) 90))
+    (drive-controller (Visual-Buffer-controller buffer) (visual-completion buffer) 20))
 
   (define (finish-visual! buffer [command 'go])
     (release-gate! (await (Visual-Buffer-gates buffer)) command)
@@ -50,7 +50,7 @@
 
   (define (with-visual-buffer filename proc
                               #:text [buffer-text text]
-                              #:analysis-timeout [analysis-timeout 90])
+                              #:analysis-timeout [analysis-timeout 20])
     (define gates (make-async-channel))
     (define controller
       (make-source-controller #:resyntax #f
@@ -175,7 +175,7 @@
         (define gate (await gates))
         (request 10)
         (release-gate! gate)
-        (send server process-source-event (await (source-controller-events controller) 90))
+        (send server process-source-event (await (source-controller-events controller) 20))
         (define delivery (await (source-controller-events controller)))
         (check-false (sync/timeout 0 responses))
         (send server process-source-event delivery)

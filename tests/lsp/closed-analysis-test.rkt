@@ -28,7 +28,7 @@
 
   ;; Real expansion can exceed the short waits used for gate coordination.
   (define (await-analysis event)
-    (await event 90))
+    (await event 20))
 
   (define (open-analyzed! session gates path text [version 0])
     (open! session path text version)

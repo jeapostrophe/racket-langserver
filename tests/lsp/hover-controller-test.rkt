@@ -269,4 +269,4 @@
         (check-eq? 'succeeded (Analysis-Outcome-state (await peer)))
         (request session 402 a)
         (check-hover session 402 "(define shared 1)"))
-      #:hover-timeout 0.1)))
+      #:hover-timeout 0.3)))
