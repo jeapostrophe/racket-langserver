@@ -20,7 +20,7 @@
     (check-pred Disk-Read-Completed? message)
     message)
 
-  (define (with-reader events read proc #:timeout [timeout 90])
+  (define (with-reader events read proc #:timeout [timeout 10])
     (define custodian (make-custodian))
     (define reader (make-disk-reader events #:read read #:timeout timeout))
     (dynamic-wind
@@ -116,7 +116,7 @@
             [(raised-symbol) (raise 'read-timeout)]
             [(returned-timeout) (Disk-Read-Timeout)]
             [(raised-timeout) (raise (Disk-Read-Timeout))]))
-        #:timeout 0.05
+        #:timeout (if (eq? mode 'deadline) 0.05 10)
         (lambda (reader)
           (define initial (view))
           (define completion (request-disk-read! reader initial))

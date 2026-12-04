@@ -16,7 +16,7 @@
            (only-in "../../lsp/source-controller/disk-reader.rkt" read-source-text)
            "../../workspace/source-store.rkt")
 
-  (define (controlled-controller probes #:timeout [timeout 90])
+  (define (controlled-controller probes #:timeout [timeout 10])
     (make-source-controller
       #:read-timeout timeout
       #:read (lambda (path)
@@ -208,7 +208,7 @@
 
   (test-case "read timeout settles the active read and starts its pending refresh"
     (define probes (make-async-channel))
-    (with-session (controlled-controller probes #:timeout 0.1)
+    (with-session (controlled-controller probes #:timeout 0.25)
                   (lambda (session)
                     (define path (build-path scratch "timeout.rkt"))
                     (define first (refresh session path))

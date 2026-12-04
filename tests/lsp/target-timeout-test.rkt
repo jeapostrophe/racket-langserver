@@ -46,7 +46,7 @@
   (define (with-target proc #:read [read (lambda (_) text)]
                        #:analyze [analyze stub-analysis-product]
                        #:read-timeout [read-timeout 3]
-                       #:analysis-timeout [analysis-timeout 90])
+                       #:analysis-timeout [analysis-timeout 10])
     (define custodian (make-custodian))
     (parameterize ([current-custodian custodian])
       (define controller
@@ -57,7 +57,7 @@
         (dynamic-wind
           (lambda () (source-controller-open! controller requester sd))
           (lambda ()
-            (drive-controller controller (with-read-safedoc sd SafeDoc-analysis-completion) 90)
+            (drive-controller controller (with-read-safedoc sd SafeDoc-analysis-completion) 10)
             (define v (with-read-safedoc sd SafeDoc-source-view))
             (define (query seconds feature #:compose [compose (lambda (_ detail) detail)]
                            #:deadline [deadline (deadline-after seconds)]
@@ -66,7 +66,7 @@
                             v binding feature (lambda (_facts _binding) "detail") compose
                             #:fallback (and (equal? feature "Hover") fallback)))
             (define (run deferred)
-              (drive-controller controller (start-deferred deferred) 90))
+              (drive-controller controller (start-deferred deferred) 10))
             (proc controller sd query run))
           (lambda ()
             (source-controller-shutdown! controller)
@@ -108,8 +108,8 @@
               (check-equal? (hash-ref hover 'result) "local")
               (check-error hover ErrorCode-RequestFailed))
           (check-error (run (query 5 "Definition")) ErrorCode-RequestFailed))
-        #:read-timeout 0.05
-        #:analysis-timeout 0.05
+        #:read-timeout (if (and (eq? stage 'read) (eq? mode 'deadline)) 0.05 10)
+        #:analysis-timeout (if (and (eq? stage 'analysis) (eq? mode 'deadline)) 0.05 10)
         #:read (if (eq? stage 'read) (lambda (_) (work)) (lambda (_) text))
         #:analyze (lambda (snapshot)
                     (if (and (eq? stage 'analysis)
@@ -139,10 +139,10 @@
   (test-case "normal composition failures at expiry cannot become local fallback"
     (with-target
       (lambda (_controller _sd query run)
-        (define deadline (deadline-after 0.3))
+        (define deadline (deadline-after 0.5))
         (define compose-called? #f)
         (check-error
-          (run (query 0.3 "Hover" #:deadline deadline
+          (run (query 0.5 "Hover" #:deadline deadline
                       #:compose (lambda (_ detail)
                                   (set! compose-called? #t)
                                   (sync (deadline-evt (+ deadline 5)))

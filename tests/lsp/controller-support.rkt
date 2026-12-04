@@ -198,8 +198,8 @@
 (define (with-example make-controller proc [source a-text]
                       #:relative? [relative? #f]
                       #:target-text [target-text saved]
-                      #:request-timeout [request-timeout 90]
-                      #:hover-timeout [hover-timeout 90])
+                      #:request-timeout [request-timeout 20]
+                      #:hover-timeout [hover-timeout 20])
   (with-temp-dir
     "definition-controller"
     (lambda (root)
@@ -216,7 +216,7 @@
         (lambda (session)
           (open! session a direct-source)
           (barrier session)
-          (check-eq? (Analysis-Outcome-state (await (acquire session a) 90)) 'succeeded)
+          (check-eq? (Analysis-Outcome-state (await (acquire session a) 20)) 'succeeded)
           (proc session a b root)
           (close! session a)
           (barrier session))

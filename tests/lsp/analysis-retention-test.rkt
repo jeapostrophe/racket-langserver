@@ -211,7 +211,7 @@
                               (release-gate! (await probes))
                               (barrier session)
                               (check-eq? 'succeeded
-                                         (Analysis-Outcome-state (await (acquire session path) 90))))
+                                         (Analysis-Outcome-state (await (acquire session path) 20))))
                             ;; Repeatedly close during refresh so each reopen transfers the same trace.
                             (for ([old-uri (in-list (list canonical localhost canonical localhost))]
                                   [new-uri (in-list (list localhost canonical localhost localhost))])

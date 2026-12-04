@@ -23,11 +23,11 @@
 
   (define (await-errors session path errors?)
     (define uri (path->uri path))
-    (define deadline (+ (current-deadline-milliseconds) 60000))
+    (define deadline (+ (current-deadline-milliseconds) 20000))
     (let loop ()
       (when (>= (current-deadline-milliseconds) deadline)
         (error 'await-errors "no diagnostics for ~a with errors? = ~a" path errors?))
-      (define message (await (Session-notifications session) 60))
+      (define message (await (Session-notifications session) 20))
       (define params (hash-ref message 'params (hasheq)))
       (define published-errors
         (for/list ([diagnostic (in-list (hash-ref params 'diagnostics '()))]
