@@ -47,6 +47,8 @@
                    ContentChangeEvent-Full
                    ContentChangeEvent
                    TextDocumentIdentifier
+                   CodeActionTriggerKind
+                   CodeActionContext
                    DocIdentifier
                    DocItem
                    InlayHintKind
@@ -234,6 +236,26 @@
 (define-json-struct TextDocumentIdentifier
   [uri string?])
 
+(define-json-enum CodeActionTriggerKind
+  [Invoked 1]
+  [Automatic 2])
+
+(define-json-struct CodeActionContext
+  ; An array of diagnostics known on the client side overlapping the range
+  ; provided to the `textDocument/codeAction` request. They are provided so
+  ; that the server knows which errors are currently presented to the user
+  ; for the given range. There is no guarantee that these accurately reflect
+  ; the error state of the resource. The primary parameter
+  ; to compute code actions is the provided range.
+  ;
+  ; NOTE: Ignore type here to avoid decoding problem: Our Diagnostic struct has different required fields compared to LSP spec, which can make this API fail for valid input.
+  ; This is fine for now since `code-action` doesn't use this field yet, hence I make a loose definition here.
+  [diagnostics (contract list?)]
+  ; Requested kind of actions to return.
+  [only (optional (listof string?))]
+  ; The reason why code actions were requested.
+  [triggerKind (optional CodeActionTriggerKind)])
+
 ;; VersionedTextDocumentIdentifier
 (define-json-struct DocIdentifier
   [version exact-nonnegative-integer?]
@@ -397,4 +419,3 @@
   [message string?]
   [rule-name symbol?]
   [new-text string?])
-

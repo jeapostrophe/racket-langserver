@@ -6,6 +6,7 @@
          racket/match
          racket/list
          racket/contract
+         racket/string
          "../common/interfaces.rkt"
          "../common/json-util.rkt"
          "responses.rkt"
@@ -24,6 +25,8 @@
          "../common/source.rkt"
          "lsp.rkt"
          "workspace.rkt")
+
+(module+ test (require rackunit))
 
 (define client-capability-hierarchical-document-symbol? (make-parameter #f))
 (define client-capability-completion-edit-range? (make-parameter #f))
@@ -80,13 +83,32 @@
   (match params
     [(hash-table ['textDocument (^TextDocumentIdentifier #:uri uri)]
                  ['range (jsexpr Range range)]
-                 ; TODO: _ctx has three fields
-                 ; 1. `diagnostics`
-                 ; 2. `only: CodeActionKind[]` server should use this to filter out client-unwanted code action
-                 ; 3. `triggerKind?: CodeActionTriggerKind` the reason why code action were requested
-                 ['context _ctx])
-     (success-from-doc id uri (λ (doc) (doc-code-action doc range)))]
+                 ['context (^CodeActionContext #:only kinds)])
+     (success-from-doc id uri
+                       (λ (doc)
+                         (define code-actions (doc-code-action doc range))
+
+                         (cond
+                           [(omitted? kinds) code-actions]
+                           [else
+                            ; Actions not of this kind are filtered out by the client before being shown. So servers can omit computing them.
+                            (for/list ([a code-actions]
+                                       #:when (kind-matches? (CodeAction-kind a) kinds))
+                              a)])))]
     [_ (error-response id ErrorCode-InvalidParams "textDocument/codeAction failed")]))
+
+(define (kind-matches? kind only-kinds)
+  (for/or ([k (in-list only-kinds)])
+    (define n (string-length k))
+    (and (string-prefix? kind k)
+         (or (= (string-length kind) n)
+             (char=? (string-ref kind n) #\.)))))
+
+(module+ test
+  (check-true (kind-matches? "refactor" (list "refactor")))
+  (check-true (kind-matches? "refactor.only" (list "refactor")))
+  (check-false (kind-matches? "quickfix" (list "refactor")))
+  (check-false (kind-matches? "refactor" (list "refactor.extract"))))
 
 ;; Signature Help request
 (define (signatureHelp id params)
