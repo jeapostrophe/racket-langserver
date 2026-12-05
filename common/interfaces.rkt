@@ -131,8 +131,8 @@
 
 (define-json-struct Diagnostic
   [range Range]
-  [severity DiagnosticSeverity]
-  [source string?]
+  [severity (optional DiagnosticSeverity)]
+  [source (optional string?)]
   [message string?])
 
 (define-json-struct CodeAction
@@ -247,10 +247,7 @@
   ; for the given range. There is no guarantee that these accurately reflect
   ; the error state of the resource. The primary parameter
   ; to compute code actions is the provided range.
-  ;
-  ; NOTE: Ignore type here to avoid decoding problem: Our Diagnostic struct has different required fields compared to LSP spec, which can make this API fail for valid input.
-  ; This is fine for now since `code-action` doesn't use this field yet, hence I make a loose definition here.
-  [diagnostics (contract list?)]
+  [diagnostics (listof Diagnostic)]
   ; Requested kind of actions to return.
   [only (optional (listof string?))]
   ; The reason why code actions were requested.
