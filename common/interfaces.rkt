@@ -131,9 +131,9 @@
 
 (define-json-struct Diagnostic
   [range Range]
-  [message string?]
   [severity (optional DiagnosticSeverity)]
-  [source (optional string?)])
+  [source (optional string?)]
+  [message string?])
 
 (define-json-struct CodeAction
   [title string?]
