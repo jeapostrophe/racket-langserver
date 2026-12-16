@@ -50,4 +50,17 @@
         (define-values (shutdown-res exit-code) (stdio-shutdown-and-exit! client 1))
         (check-equal? shutdown-res (json null))
         (check-equal? exit-code 0)
-        (check-equal? (get-output-string (Stdio-Client-stderr-output client)) "")))))
+        (check-equal? (get-output-string (Stdio-Client-stderr-output client)) ""))))
+
+  (test-case "initialize accepts params without the optional rootPath"
+    (call-with-stdio-client
+      (lambda (client)
+        (stdio-send! client "initialize"
+                     (json {#:processId null
+                            #:capabilities {}
+                            #:rootUri null})
+                     0)
+        (check-equal? (stdio-result client 0)
+                      (json {#:capabilities expected-capabilities}))
+        (define-values (_shutdown-res exit-code) (stdio-shutdown-and-exit! client 1))
+        (check-equal? exit-code 0)))))
