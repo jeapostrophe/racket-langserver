@@ -377,9 +377,9 @@
   (match params
     [(hash-table ['processId (? (or/c number? (json-null)))]
                  ['capabilities (? jsexpr? capabilities)]
-                 ['rootUri (? (or/c string? (json-null)) root-uri)]
-                 ['rootPath (? (or/c string? (json-null)) root-path)])
+                 ['rootUri (? (or/c string? (json-null)) root-uri)])
      (record-client-capabilities! capabilities)
+     (define root-path (hash-ref params 'rootPath (json-null)))
      (initialize-workspace-root! root-uri root-path)
      (success-response id (hasheq 'capabilities
                                   (server-capabilities-for-client capabilities)))]
